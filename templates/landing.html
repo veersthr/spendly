@@ -2,59 +2,75 @@
 
 {% block title %}Spendly — Track Every Rupee{% endblock %}
 
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/landing.css') }}">
+{% endblock %}
+
 {% block content %}
 
-<section class="hero">
-    <div class="hero-inner">
-        <div class="hero-badge">Personal Finance Tracker</div>
-        <h1 class="hero-title">
-            Know where your<br>
-            <em>money goes</em>
-        </h1>
-        <p class="hero-subtitle">
-            Log expenses, understand your spending patterns,
-            and take control of your financial life —
-            one transaction at a time.
-        </p>
-        <div class="hero-actions">
-            <a href="{{ url_for('register') }}" class="btn-primary">Start tracking free</a>
-            <a href="{{ url_for('login') }}" class="btn-ghost">Sign in</a>
-        </div>
+<section class="lp-hero">
+    <div class="lp-hero-badge">
+        <span class="lp-hero-badge-dot" aria-hidden="true"></span>
+        Free to use · No credit card needed
     </div>
-    <div class="hero-visual">
-        <div class="mock-card">
-            <div class="mock-card-header">
-                <span class="mock-label">March 2026</span>
-                <span class="mock-total">₹12,450</span>
+
+    <h1 class="lp-hero-title">
+        <span>Track every rupee.</span>
+        <span class="lp-hero-title-accent">Know where it goes.</span>
+    </h1>
+
+    <p class="lp-hero-subtitle">
+        Spendly helps you log expenses, spot patterns, and stay <br>
+        on budget — without the spreadsheet headache.
+    </p>
+
+    <div class="lp-hero-actions">
+        <a href="{{ url_for('register') }}" class="lp-hero-btn">Create free account</a>
+        <button type="button" class="lp-hero-btn">See how it works</button>
+    </div>
+
+    <div class="lp-preview">
+        <div class="lp-preview-dots" aria-hidden="true">
+            <span></span>
+            <span></span>
+            <span></span>
+        </div>
+
+        <div class="lp-stats">
+            <div class="lp-stat">
+                <span class="lp-stat-label">This month</span>
+                <span class="lp-stat-value">₹18,240</span>
+                <span class="lp-stat-note lp-stat-note-up">+12% vs last</span>
             </div>
-            <div class="mock-bars">
-                <div class="mock-bar-row">
-                    <span class="mock-cat">Bills</span>
-                    <div class="mock-bar-track">
-                        <div class="mock-bar" style="width: 72%"></div>
-                    </div>
-                    <span class="mock-amt">₹4,500</span>
+            <div class="lp-stat">
+                <span class="lp-stat-label">Budget left</span>
+                <span class="lp-stat-value">₹6,760</span>
+                <span class="lp-stat-note lp-stat-note-good">43% remaining</span>
+            </div>
+            <div class="lp-stat">
+                <span class="lp-stat-label">Transactions</span>
+                <span class="lp-stat-value">34</span>
+                <span class="lp-stat-note">this month</span>
+            </div>
+        </div>
+
+        <div class="lp-bars">
+            <div class="lp-bar-row">
+                <span class="lp-bar-label">Food</span>
+                <div class="lp-bar-track">
+                    <div class="lp-bar lp-bar-food"></div>
                 </div>
-                <div class="mock-bar-row">
-                    <span class="mock-cat">Food</span>
-                    <div class="mock-bar-track">
-                        <div class="mock-bar mock-bar-2" style="width: 52%"></div>
-                    </div>
-                    <span class="mock-amt">₹3,200</span>
+            </div>
+            <div class="lp-bar-row">
+                <span class="lp-bar-label">Travel</span>
+                <div class="lp-bar-track">
+                    <div class="lp-bar lp-bar-travel"></div>
                 </div>
-                <div class="mock-bar-row">
-                    <span class="mock-cat">Health</span>
-                    <div class="mock-bar-track">
-                        <div class="mock-bar mock-bar-3" style="width: 33%"></div>
-                    </div>
-                    <span class="mock-amt">₹2,050</span>
-                </div>
-                <div class="mock-bar-row">
-                    <span class="mock-cat">Transport</span>
-                    <div class="mock-bar-track">
-                        <div class="mock-bar mock-bar-4" style="width: 28%"></div>
-                    </div>
-                    <span class="mock-amt">₹1,800</span>
+            </div>
+            <div class="lp-bar-row">
+                <span class="lp-bar-label">Bills</span>
+                <div class="lp-bar-track">
+                    <div class="lp-bar lp-bar-bills"></div>
                 </div>
             </div>
         </div>
