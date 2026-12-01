@@ -26,7 +26,7 @@
 
     <div class="lp-hero-actions">
         <a href="{{ url_for('register') }}" class="lp-hero-btn">Create free account</a>
-        <button type="button" class="lp-hero-btn">See how it works</button>
+        <button type="button" class="lp-hero-btn" id="lp-video-open" aria-haspopup="dialog">See how it works</button>
     </div>
 
     <div class="lp-preview">
@@ -105,4 +105,62 @@
     </div>
 </section>
 
+<!-- Replace data-video-url with your own video. Use the /embed/VIDEO_ID form. -->
+<dialog class="lp-modal" id="lp-video-modal" aria-labelledby="lp-modal-title"
+        data-video-url="https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ">
+    <div class="lp-modal-content">
+        <div class="lp-modal-header">
+            <h2 class="lp-modal-title" id="lp-modal-title">How Spendly works</h2>
+            <button type="button" class="lp-modal-close" aria-label="Close video">&times;</button>
+        </div>
+        <div class="lp-modal-video"></div>
+    </div>
+</dialog>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+    (function () {
+        const openButton = document.getElementById('lp-video-open');
+        const modal = document.getElementById('lp-video-modal');
+        const closeButton = modal.querySelector('.lp-modal-close');
+        const videoBox = modal.querySelector('.lp-modal-video');
+        let pressedOutside = false;
+
+        openButton.addEventListener('click', function () {
+            // A fresh iframe on every open; removing it on close stops playback.
+            const frame = document.createElement('iframe');
+            frame.title = 'How Spendly works video';
+            frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+            frame.allowFullscreen = true;
+            frame.referrerPolicy = 'strict-origin-when-cross-origin';
+            frame.src = modal.dataset.videoUrl;
+            videoBox.replaceChildren(frame);
+            modal.showModal();
+        });
+
+        function closeModal() {
+            videoBox.replaceChildren();
+            modal.close();
+        }
+
+        closeButton.addEventListener('click', closeModal);
+
+        // Clicks on the backdrop target the dialog itself, not its content.
+        // Checking where the press began avoids closing after a drag from inside.
+        modal.addEventListener('pointerdown', function (event) {
+            pressedOutside = event.target === modal;
+        });
+
+        modal.addEventListener('click', function (event) {
+            if (pressedOutside && event.target === modal) closeModal();
+        });
+
+        // Covers closing with the Escape key.
+        modal.addEventListener('close', function () {
+            videoBox.replaceChildren();
+        });
+    })();
+</script>
 {% endblock %}
