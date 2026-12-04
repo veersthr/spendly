@@ -20,7 +20,7 @@ def test_get_login_renders_form(client):
 def test_demo_login_sets_session_and_shows_nav(client):
     response = login(client)
     assert response.status_code == 302
-    assert response.headers["Location"].endswith("/")
+    assert response.headers["Location"].endswith("/profile")
 
     with client.session_transaction() as sess:
         assert sess.get("user_id") is not None
@@ -103,7 +103,7 @@ def test_logged_in_user_redirected_from_login_and_register(client):
     for path in ("/login", "/register"):
         response = client.get(path)
         assert response.status_code == 302
-        assert response.headers["Location"].endswith("/")
+        assert response.headers["Location"].endswith("/profile")
 
 
 def test_login_clears_previous_session_data(client):

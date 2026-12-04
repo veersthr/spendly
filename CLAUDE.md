@@ -21,7 +21,8 @@ spendly/
 ├── static/
 │   ├── css/
 │   │   ├── style.css       # Global styles
-│   │   └── landing.css     # Landing-page-only styles
+│   │   ├── landing.css     # Landing-page-only styles
+│   │   └── profile.css     # Profile-page-only styles
 │   └── js/
 │       └── main.js         # Vanilla JS only
 ├── tests/
@@ -102,11 +103,11 @@ pytest -s
 | `GET /register` | Implemented — renders `register.html` |
 | `POST /register` | Implemented (Step 2) — validates, creates user, redirects to `/login` |
 | `GET /login` | Implemented — renders `login.html` |
-| `POST /login` | Implemented (Step 3) — checks credentials, sets session, redirects to `/` |
+| `POST /login` | Implemented (Step 3) — checks credentials, sets session, redirects to `/profile` |
 | `GET /terms` | Implemented — renders `terms.html` |
 | `GET /privacy` | Implemented — renders `privacy.html` |
 | `GET /logout` | Implemented (Step 3) — clears session, redirects to `/` |
-| `GET /profile` | Stub — Step 4 |
+| `GET /profile` | Implemented (Step 4) — renders `profile.html` with hardcoded data (real data in Step 5); redirects to `/login` if logged out |
 | `GET /expenses/add` | Stub — Step 7 |
 | `GET /expenses/<id>/edit` | Stub — Step 8 |
 | `GET /expenses/<id>/delete` | Stub — Step 9 |
