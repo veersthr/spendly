@@ -84,6 +84,72 @@ def create_user(name, email, password):
         conn.close()
 
 
+def get_user_by_id(user_id):
+    """Return the user row (id, name, email, created_at), or None."""
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT id, name, email, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+# Profile: transactions
+def get_user_expenses(user_id):
+    """Rows (id, amount, category, date, description), newest first."""
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT id, amount, category, date, description FROM expenses "
+            "WHERE user_id = ? ORDER BY date DESC, id DESC",
+            (user_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+# Profile: summary
+def get_expense_summary(user_id):
+    """{"total_spent": float, "transaction_count": int, "top_category": str | None}."""
+    conn = get_db()
+    try:
+        totals = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt "
+            "FROM expenses WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        top_row = conn.execute(
+            "SELECT category FROM expenses WHERE user_id = ? "
+            "GROUP BY category ORDER BY SUM(amount) DESC, category ASC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    return {
+        "total_spent": float(totals["total"]),
+        "transaction_count": int(totals["cnt"]),
+        "top_category": top_row["category"] if top_row else None,
+    }
+
+
+# Profile: categories
+def get_category_totals(user_id):
+    """Rows (category, total, grand_total), largest total first."""
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT category, SUM(amount) AS total, "
+            "(SELECT SUM(amount) FROM expenses WHERE user_id = ?) AS grand_total "
+            "FROM expenses WHERE user_id = ? "
+            "GROUP BY category ORDER BY total DESC, category ASC",
+            (user_id, user_id),
+        ).fetchall()
+    finally:
+        conn.close()
+
+
 def seed_db():
     """Insert a demo user and sample expenses (amounts in INR).
 
