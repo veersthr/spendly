@@ -14,7 +14,9 @@ spendly/
 ├── app.py              # All routes — single file, no blueprints
 ├── database/
 │   └── db.py           # SQLite helpers: get_db(), init_db(), seed_db(),
-│                       #   get_user_by_email(), create_user()
+│                       #   get_user_by_email(), create_user(),
+│                       #   get_user_by_id(), get_user_expenses(),
+│                       #   get_expense_summary(), get_category_totals()
 ├── templates/
 │   ├── base.html       # Shared layout — all templates must extend this
 │   └── *.html          # One template per page
@@ -107,7 +109,7 @@ pytest -s
 | `GET /terms` | Implemented — renders `terms.html` |
 | `GET /privacy` | Implemented — renders `privacy.html` |
 | `GET /logout` | Implemented (Step 3) — clears session, redirects to `/` |
-| `GET /profile` | Implemented (Step 4) — renders `profile.html` with hardcoded data (real data in Step 5); redirects to `/login` if logged out |
+| `GET /profile` | Implemented (Step 5) — renders `profile.html` with real DB data for the session user; redirects to `/login` if logged out or if the session user no longer exists |
 | `GET /expenses/add` | Stub — Step 7 |
 | `GET /expenses/<id>/edit` | Stub — Step 8 |
 | `GET /expenses/<id>/delete` | Stub — Step 9 |
@@ -123,7 +125,7 @@ pytest -s
 - **Never put DB logic in route functions** — it belongs in `database/db.py`
 - **Never install new packages** mid-feature without flagging it — keep `requirements.txt` in sync
 - **Never use JS frameworks** — the frontend is intentionally vanilla
-- **`database/db.py` helpers that exist:** `get_db()`, `init_db()`, `seed_db()`, `get_user_by_email()`, `create_user()` — do not assume any others exist until the step that implements them
+- **`database/db.py` helpers that exist:** `get_db()`, `init_db()`, `seed_db()`, `get_user_by_email()`, `create_user()`, `get_user_by_id()`, `get_user_expenses()`, `get_expense_summary()`, `get_category_totals()` — do not assume any others exist until the step that implements them
 - **FK enforcement is manual** — SQLite foreign keys are off by default; `get_db()` must run `PRAGMA foreign_keys = ON` on every connection
 - **Auth state lives in the Flask session:** `session["user_id"]` and `session["user_name"]` are set on login and cleared on logout. The secret key comes from `SPENDLY_SECRET_KEY` (dev fallback in `app.py`)
 - The app runs on **port 5001**, not the Flask default 5000 — don't change this 

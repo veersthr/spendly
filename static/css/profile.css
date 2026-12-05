@@ -267,6 +267,17 @@
 /* Responsive                                                          */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* Empty states                                                        */
+/* ------------------------------------------------------------------ */
+
+.empty-state {
+    color: var(--ink-muted);
+    text-align: center;
+    padding: 1.5rem 0;
+    list-style: none;
+}
+
 @media (max-width: 900px) {
     .profile-stats { grid-template-columns: repeat(2, 1fr); }
     .profile-panels { grid-template-columns: 1fr; }

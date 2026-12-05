@@ -55,6 +55,10 @@
                                 <td><span class="badge badge-{{ txn.category|lower }}">{{ txn.category }}</span></td>
                                 <td class="txn-amount">₹{{ "{:,.2f}".format(txn.amount) }}</td>
                             </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="4" class="empty-state">No expenses yet.</td>
+                            </tr>
                             {% endfor %}
                         </tbody>
                     </table>
@@ -74,6 +78,8 @@
                         <progress class="category-bar" value="{{ cat.percent }}" max="100"
                                   aria-label="{{ cat.name }} share of spending">{{ cat.percent }}%</progress>
                     </li>
+                    {% else %}
+                    <li class="empty-state">No spending to break down yet.</li>
                     {% endfor %}
                 </ul>
             </div>

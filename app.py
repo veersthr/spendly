@@ -1,13 +1,18 @@
 import os
 import sqlite3
+from datetime import datetime
 
 from flask import Flask, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 
 from database.db import (
     create_user,
+    get_category_totals,
     get_db,
+    get_expense_summary,
     get_user_by_email,
+    get_user_by_id,
+    get_user_expenses,
     init_db,
     seed_db,
 )
@@ -104,61 +109,85 @@ def privacy():
     return render_template("privacy.html")
 
 
-# Step 4: static profile data. Step 5 replaces these with DB queries.
-# Figures mirror the seeded demo user (amounts in INR).
-PROFILE_USER = {
-    "name": "Demo User",
-    "email": "demo@spendly.com",
-    "initials": "DU",
-    "member_since": "Nov 2026",
-}
+def build_user(row):
+    """Shape a users row for the profile card."""
+    words = (row["name"] or "").split()
+    if not words:
+        initials = "?"
+    elif len(words) == 1:
+        initials = words[0][0].upper()
+    else:
+        initials = (words[0][0] + words[-1][0]).upper()
 
-PROFILE_TRANSACTIONS = [
-    {"date": "16 Nov 2026", "description": "Gift wrapping and cards",
-     "category": "Other", "amount": 250.00},
-    {"date": "14 Nov 2026", "description": "Dinner with friends",
-     "category": "Food", "amount": 320.50},
-    {"date": "12 Nov 2026", "description": "New shoes",
-     "category": "Shopping", "amount": 2400.00},
-    {"date": "10 Nov 2026", "description": "Movie night",
-     "category": "Entertainment", "amount": 750.00},
-    {"date": "08 Nov 2026", "description": "Pharmacy",
-     "category": "Health", "amount": 600.00},
-    {"date": "05 Nov 2026", "description": "Electricity bill",
-     "category": "Bills", "amount": 1850.00},
-    {"date": "03 Nov 2026", "description": "Metro card recharge",
-     "category": "Transport", "amount": 180.00},
-    {"date": "01 Nov 2026", "description": "Weekly groceries",
-     "category": "Food", "amount": 450.00},
-]
+    created_at = row["created_at"]
+    member_since = (
+        datetime.strptime(created_at[:10], "%Y-%m-%d").strftime("%b %Y")
+        if created_at else ""
+    )
+    return {
+        "name": row["name"],
+        "email": row["email"],
+        "initials": initials,
+        "member_since": member_since,
+    }
 
-PROFILE_CATEGORIES = [
-    {"name": "Shopping", "total": 2400.00, "percent": 35},
-    {"name": "Bills", "total": 1850.00, "percent": 27},
-    {"name": "Food", "total": 770.50, "percent": 11},
-    {"name": "Entertainment", "total": 750.00, "percent": 11},
-    {"name": "Health", "total": 600.00, "percent": 9},
-    {"name": "Other", "total": 250.00, "percent": 4},
-    {"name": "Transport", "total": 180.00, "percent": 3},
-]
 
-PROFILE_SUMMARY = {
-    "total_spent": 6800.50,
-    "transaction_count": len(PROFILE_TRANSACTIONS),
-    "top_category": "Shopping",
-}
+# Profile: transactions
+def build_transactions(user_id):
+    """[{"date": "DD Mon YYYY", "description", "category", "amount"}], newest first."""
+    return [
+        {
+            "date": datetime.strptime(r["date"], "%Y-%m-%d").strftime("%d %b %Y"),
+            "description": r["description"] or "",
+            "category": r["category"],
+            "amount": float(r["amount"]),
+        }
+        for r in get_user_expenses(user_id)
+    ]
+
+
+# Profile: summary
+def build_summary(user_id):
+    """{"total_spent": float, "transaction_count": int, "top_category": str}."""
+    summary = get_expense_summary(user_id)
+    return {
+        "total_spent": summary["total_spent"],
+        "transaction_count": summary["transaction_count"],
+        "top_category": summary["top_category"] or "—",
+    }
+
+
+# Profile: categories
+def build_categories(user_id):
+    """[{"name": str, "total": float, "percent": int}], largest total first."""
+    return [
+        {
+            "name": r["category"],
+            "total": float(r["total"]),
+            "percent": (
+                int(round(r["total"] * 100 / r["grand_total"]))
+                if r["grand_total"] else 0
+            ),
+        }
+        for r in get_category_totals(user_id)
+    ]
 
 
 @app.route("/profile")
 def profile():
-    if not session.get("user_id"):
+    user_id = session.get("user_id")
+    if not user_id:
+        return redirect(url_for("login"))
+    row = get_user_by_id(user_id)
+    if row is None:
+        session.clear()
         return redirect(url_for("login"))
     return render_template(
         "profile.html",
-        user=PROFILE_USER,
-        summary=PROFILE_SUMMARY,
-        transactions=PROFILE_TRANSACTIONS,
-        categories=PROFILE_CATEGORIES,
+        user=build_user(row),
+        summary=build_summary(user_id),
+        transactions=build_transactions(user_id),
+        categories=build_categories(user_id),
     )
 
 

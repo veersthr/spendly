@@ -87,3 +87,43 @@ def test_login_lands_on_profile(client):
     assert response.status_code == 200
     assert response.request.path == "/profile"
     assert "profile-card" in response.get_data(as_text=True)
+
+
+def test_stale_session_user_redirects_and_clears_session(client):
+    with client.session_transaction() as sess:
+        sess["user_id"] = 9999
+        sess["user_name"] = "Ghost"
+    response = client.get("/profile")
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/login")
+    with client.session_transaction() as sess:
+        assert "user_id" not in sess
+
+
+def test_new_user_card_shows_own_details(client, new_user):
+    new_user(client)
+    html = client.get("/profile").get_data(as_text=True)
+    assert "Asha Rao" in html
+    assert "asha@example.com" in html
+    assert ">AR<" in html
+    assert "Demo User</h1>" not in html
+
+
+def test_member_since_comes_from_created_at(client):
+    from datetime import datetime
+
+    import database.db as db
+
+    conn = db.get_db()
+    try:
+        created_at = conn.execute(
+            "SELECT created_at FROM users WHERE email = ?", (DEMO["email"],)
+        ).fetchone()["created_at"]
+    finally:
+        conn.close()
+    expected = datetime.strptime(created_at[:10], "%Y-%m-%d").strftime("%b %Y")
+    assert f"Member since {expected}" in profile_html(client)
+
+
+def test_no_hardcoded_profile_constants():
+    assert "PROFILE_" not in read_file("app.py")
