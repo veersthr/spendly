@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from flask import Flask, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
@@ -132,24 +132,89 @@ def build_user(row):
     }
 
 
+# Profile: date filter
+DATE_RANGE_ERROR = "Please enter a valid date range."
+
+
+def _parse_iso(value):
+    """Return a date for 'YYYY-MM-DD', None if blank; raise ValueError if invalid."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    return datetime.strptime(value, "%Y-%m-%d").date()
+
+
+def parse_date_range(args):
+    """(start_iso | None, end_iso | None, error | None) from request args.
+
+    Blank values mean "no bound". An invalid date, or start after end,
+    returns (None, None, DATE_RANGE_ERROR) so the page falls back to all time.
+    """
+    try:
+        start = _parse_iso(args.get("start"))
+        end = _parse_iso(args.get("end"))
+    except ValueError:
+        return None, None, DATE_RANGE_ERROR
+    if start and end and start > end:
+        return None, None, DATE_RANGE_ERROR
+    return (
+        start.isoformat() if start else None,
+        end.isoformat() if end else None,
+        None,
+    )
+
+
+def build_presets(today):
+    """[{"label", "start", "end"}] with ISO strings; All time has None bounds."""
+    first_this = today.replace(day=1)
+    last_prev = first_this - timedelta(days=1)
+    first_prev = last_prev.replace(day=1)
+    first_two_back = (first_prev - timedelta(days=1)).replace(day=1)
+    return [
+        {"label": "This month", "start": first_this.isoformat(),
+         "end": today.isoformat()},
+        {"label": "Last month", "start": first_prev.isoformat(),
+         "end": last_prev.isoformat()},
+        {"label": "Last 3 months", "start": first_two_back.isoformat(),
+         "end": today.isoformat()},
+        {"label": "All time", "start": None, "end": None},
+    ]
+
+
+def _display_date(iso):
+    """'YYYY-MM-DD' -> 'DD Mon YYYY'."""
+    return datetime.strptime(iso, "%Y-%m-%d").strftime("%d %b %Y")
+
+
+def format_range_caption(start, end):
+    """Human caption for the active range, or None when unfiltered."""
+    if start and end:
+        return f"Showing {_display_date(start)} – {_display_date(end)}"
+    if start:
+        return f"From {_display_date(start)}"
+    if end:
+        return f"Up to {_display_date(end)}"
+    return None
+
+
 # Profile: transactions
-def build_transactions(user_id):
+def build_transactions(user_id, start_date=None, end_date=None):
     """[{"date": "DD Mon YYYY", "description", "category", "amount"}], newest first."""
     return [
         {
-            "date": datetime.strptime(r["date"], "%Y-%m-%d").strftime("%d %b %Y"),
+            "date": _display_date(r["date"]),
             "description": r["description"] or "",
             "category": r["category"],
             "amount": float(r["amount"]),
         }
-        for r in get_user_expenses(user_id)
+        for r in get_user_expenses(user_id, start_date, end_date)
     ]
 
 
 # Profile: summary
-def build_summary(user_id):
+def build_summary(user_id, start_date=None, end_date=None):
     """{"total_spent": float, "transaction_count": int, "top_category": str}."""
-    summary = get_expense_summary(user_id)
+    summary = get_expense_summary(user_id, start_date, end_date)
     return {
         "total_spent": summary["total_spent"],
         "transaction_count": summary["transaction_count"],
@@ -158,7 +223,7 @@ def build_summary(user_id):
 
 
 # Profile: categories
-def build_categories(user_id):
+def build_categories(user_id, start_date=None, end_date=None):
     """[{"name": str, "total": float, "percent": int}], largest total first."""
     return [
         {
@@ -169,7 +234,7 @@ def build_categories(user_id):
                 if r["grand_total"] else 0
             ),
         }
-        for r in get_category_totals(user_id)
+        for r in get_category_totals(user_id, start_date, end_date)
     ]
 
 
@@ -182,12 +247,19 @@ def profile():
     if row is None:
         session.clear()
         return redirect(url_for("login"))
+    start_date, end_date, date_error = parse_date_range(request.args)
     return render_template(
         "profile.html",
         user=build_user(row),
-        summary=build_summary(user_id),
-        transactions=build_transactions(user_id),
-        categories=build_categories(user_id),
+        summary=build_summary(user_id, start_date, end_date),
+        transactions=build_transactions(user_id, start_date, end_date),
+        categories=build_categories(user_id, start_date, end_date),
+        start_date=start_date,
+        end_date=end_date,
+        filter_active=bool(start_date or end_date),
+        range_caption=format_range_caption(start_date, end_date),
+        presets=build_presets(date.today()),
+        date_error=date_error,
     )
 
 

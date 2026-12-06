@@ -96,34 +96,54 @@ def get_user_by_id(user_id):
         conn.close()
 
 
+# Profile: expense scope (user + optional inclusive date bounds)
+# A fixed SQL fragment: the user filter and the date bounds always travel
+# together, and every value is bound through a `?` placeholder.
+_EXPENSE_SCOPE = (
+    "user_id = ? AND (? IS NULL OR date >= ?) AND (? IS NULL OR date <= ?)"
+)
+
+
+def _scope_params(user_id, start_date, end_date):
+    """Parameters for _EXPENSE_SCOPE; None means no bound on that side."""
+    return (user_id, start_date, start_date, end_date, end_date)
+
+
 # Profile: transactions
-def get_user_expenses(user_id):
-    """Rows (id, amount, category, date, description), newest first."""
+def get_user_expenses(user_id, start_date=None, end_date=None):
+    """Rows (id, amount, category, date, description), newest first.
+
+    start_date / end_date are optional inclusive ISO (YYYY-MM-DD) bounds.
+    """
     conn = get_db()
     try:
         return conn.execute(
             "SELECT id, amount, category, date, description FROM expenses "
-            "WHERE user_id = ? ORDER BY date DESC, id DESC",
-            (user_id,),
+            "WHERE " + _EXPENSE_SCOPE + " ORDER BY date DESC, id DESC",
+            _scope_params(user_id, start_date, end_date),
         ).fetchall()
     finally:
         conn.close()
 
 
 # Profile: summary
-def get_expense_summary(user_id):
-    """{"total_spent": float, "transaction_count": int, "top_category": str | None}."""
+def get_expense_summary(user_id, start_date=None, end_date=None):
+    """{"total_spent": float, "transaction_count": int, "top_category": str | None}.
+
+    start_date / end_date are optional inclusive ISO (YYYY-MM-DD) bounds.
+    """
+    params = _scope_params(user_id, start_date, end_date)
     conn = get_db()
     try:
         totals = conn.execute(
             "SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt "
-            "FROM expenses WHERE user_id = ?",
-            (user_id,),
+            "FROM expenses WHERE " + _EXPENSE_SCOPE,
+            params,
         ).fetchone()
         top_row = conn.execute(
-            "SELECT category FROM expenses WHERE user_id = ? "
+            "SELECT category FROM expenses WHERE " + _EXPENSE_SCOPE + " "
             "GROUP BY category ORDER BY SUM(amount) DESC, category ASC LIMIT 1",
-            (user_id,),
+            params,
         ).fetchone()
     finally:
         conn.close()
@@ -135,16 +155,24 @@ def get_expense_summary(user_id):
 
 
 # Profile: categories
-def get_category_totals(user_id):
-    """Rows (category, total, grand_total), largest total first."""
+def get_category_totals(user_id, start_date=None, end_date=None):
+    """Rows (category, total, grand_total), largest total first.
+
+    start_date / end_date are optional inclusive ISO (YYYY-MM-DD) bounds;
+    grand_total uses the same bounds so percentages match the range.
+    """
+    params = _scope_params(user_id, start_date, end_date)
     conn = get_db()
     try:
         return conn.execute(
             "SELECT category, SUM(amount) AS total, "
-            "(SELECT SUM(amount) FROM expenses WHERE user_id = ?) AS grand_total "
-            "FROM expenses WHERE user_id = ? "
+            "(SELECT SUM(amount) FROM expenses WHERE " + _EXPENSE_SCOPE + ") "
+            "AS grand_total "
+            "FROM expenses WHERE " + _EXPENSE_SCOPE + " "
             "GROUP BY category ORDER BY total DESC, category ASC",
-            (user_id, user_id),
+            # _EXPENSE_SCOPE appears twice (subquery + outer query), so the
+            # same five parameters are bound twice, in order.
+            params + params,
         ).fetchall()
     finally:
         conn.close()

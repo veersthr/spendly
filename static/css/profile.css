@@ -14,7 +14,8 @@
 
 .profile-card,
 .stat-tile,
-.profile-panel {
+.profile-panel,
+.profile-filter {
     background: var(--paper-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
@@ -264,8 +265,81 @@
 }
 
 /* ------------------------------------------------------------------ */
-/* Responsive                                                          */
+/* Date filter                                                         */
 /* ------------------------------------------------------------------ */
+
+.profile-filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem 1.5rem;
+    padding: 1.25rem 1.5rem;
+}
+
+.filter-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 1rem;
+}
+
+.filter-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.filter-label {
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+}
+
+.profile-filter .form-input { width: auto; }
+
+.filter-actions {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.filter-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.filter-preset {
+    padding: 0.35rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 0.85rem;
+    color: var(--ink-soft);
+    text-decoration: none;
+    transition: border-color 0.2s, color 0.2s;
+}
+
+.filter-preset:hover,
+.filter-preset:focus-visible {
+    border-color: var(--ink);
+    color: var(--ink);
+}
+
+.filter-preset-active,
+.filter-preset-active:hover {
+    background: var(--accent-light);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 500;
+}
+
+.filter-error { margin-bottom: 0; }
+
+.filter-caption {
+    font-size: 0.9rem;
+    color: var(--ink-muted);
+}
 
 /* ------------------------------------------------------------------ */
 /* Empty states                                                        */
@@ -278,9 +352,18 @@
     list-style: none;
 }
 
+/* ------------------------------------------------------------------ */
+/* Responsive                                                          */
+/* ------------------------------------------------------------------ */
+
 @media (max-width: 900px) {
     .profile-stats { grid-template-columns: repeat(2, 1fr); }
     .profile-panels { grid-template-columns: 1fr; }
+
+    .profile-filter {
+        flex-direction: column;
+        align-items: stretch;
+    }
 }
 
 @media (max-width: 600px) {
@@ -289,6 +372,15 @@
 
     .profile-card {
         flex-direction: column;
+        text-align: center;
+    }
+
+    .filter-field { flex: 1 1 100%; }
+    .profile-filter .form-input { width: 100%; }
+    .filter-actions { width: 100%; }
+
+    .filter-actions > * {
+        flex: 1;
         text-align: center;
     }
 }
