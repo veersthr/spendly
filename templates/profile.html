@@ -19,6 +19,41 @@
             </div>
         </div>
 
+        <div class="profile-filter">
+            <form class="filter-form" method="get" action="{{ url_for('profile') }}">
+                <div class="filter-field">
+                    <label class="filter-label" for="filter-start">From</label>
+                    <input class="form-input" type="date" id="filter-start"
+                           name="start" value="{{ start_date or '' }}">
+                </div>
+                <div class="filter-field">
+                    <label class="filter-label" for="filter-end">To</label>
+                    <input class="form-input" type="date" id="filter-end"
+                           name="end" value="{{ end_date or '' }}">
+                </div>
+                <div class="filter-actions">
+                    <button type="submit" class="btn-primary">Apply</button>
+                    {% if filter_active %}
+                    <a class="btn-ghost" href="{{ url_for('profile') }}">Clear</a>
+                    {% endif %}
+                </div>
+            </form>
+            <nav class="filter-presets" aria-label="Date range presets">
+                {% for p in presets %}
+                {% set is_active = p.start == start_date and p.end == end_date %}
+                <a class="filter-preset{% if is_active %} filter-preset-active{% endif %}"
+                   href="{{ url_for('profile', start=p.start, end=p.end) }}"{% if is_active %} aria-current="true"{% endif %}>{{ p.label }}</a>
+                {% endfor %}
+            </nav>
+        </div>
+
+        {% if date_error %}
+        <p class="auth-error filter-error" role="alert">{{ date_error }}</p>
+        {% endif %}
+        {% if range_caption %}
+        <p class="filter-caption">{{ range_caption }}</p>
+        {% endif %}
+
         <div class="profile-stats">
             <div class="stat-tile">
                 <span class="stat-label">Total spent</span>
@@ -57,7 +92,13 @@
                             </tr>
                             {% else %}
                             <tr>
-                                <td colspan="4" class="empty-state">No expenses yet.</td>
+                                <td colspan="4" class="empty-state">
+                                    {% if filter_active %}
+                                    No expenses in this date range.
+                                    {% else %}
+                                    No expenses yet.
+                                    {% endif %}
+                                </td>
                             </tr>
                             {% endfor %}
                         </tbody>
@@ -79,7 +120,13 @@
                                   aria-label="{{ cat.name }} share of spending">{{ cat.percent }}%</progress>
                     </li>
                     {% else %}
-                    <li class="empty-state">No spending to break down yet.</li>
+                    <li class="empty-state">
+                        {% if filter_active %}
+                        No spending in this date range.
+                        {% else %}
+                        No spending to break down yet.
+                        {% endif %}
+                    </li>
                     {% endfor %}
                 </ul>
             </div>
