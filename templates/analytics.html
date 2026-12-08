@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+
+{% block title %}Analytics — Spendly{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/analytics.css') }}">
+{% endblock %}
+
+{% block content %}
+<section class="analytics-section">
+    <div class="analytics-card">
+
+        <div class="analytics-announcement">
+            <span class="analytics-badge">
+                <img src="{{ url_for('static', filename='images/analytics/status-indicator.svg') }}"
+                     width="7" height="7" alt="">
+                Coming soon
+            </span>
+
+            <div class="analytics-intro">
+                <h1 class="analytics-title">Advanced Analytics</h1>
+                <p class="analytics-description">
+                    We're working on powerful insights and visualizations to help
+                    you understand your spending patterns better.
+                </p>
+            </div>
+
+            <div class="analytics-launch-note">
+                <hr class="analytics-divider">
+                <p class="analytics-note-row">
+                    <img src="{{ url_for('static', filename='images/analytics/progress-motif.svg') }}"
+                         width="18" height="4" alt="">
+                    <span>We're crafting something special</span>
+                </p>
+            </div>
+        </div>
+
+        <div class="analytics-preview" aria-label="Feature preview: spending patterns chart with illustrative data">
+            <div class="analytics-preview-header">
+                <p class="analytics-preview-label">
+                    <img src="{{ url_for('static', filename='images/analytics/preview-indicator.svg') }}"
+                         width="6" height="6" alt="">
+                    Feature preview
+                </p>
+                <h2 class="analytics-preview-title">Spending patterns</h2>
+            </div>
+
+            <div class="analytics-chart" aria-hidden="true">
+                <div class="analytics-plot">
+                    <span class="analytics-gridline analytics-gridline--1"></span>
+                    <span class="analytics-gridline analytics-gridline--2"></span>
+                    <span class="analytics-gridline analytics-gridline--3"></span>
+                    <span class="analytics-gridline analytics-gridline--axis"></span>
+                    <div class="analytics-column"><span class="analytics-bar analytics-bar--jan"></span></div>
+                    <div class="analytics-column"><span class="analytics-bar analytics-bar--feb"></span></div>
+                    <div class="analytics-column"><span class="analytics-bar analytics-bar--mar"></span></div>
+                    <div class="analytics-column"><span class="analytics-bar analytics-bar--apr"></span></div>
+                    <div class="analytics-column"><span class="analytics-bar analytics-bar--may"></span></div>
+                    <div class="analytics-column"><span class="analytics-bar analytics-bar--jun analytics-bar--current"></span></div>
+                </div>
+                <div class="analytics-months">
+                    <span>Jan</span>
+                    <span>Feb</span>
+                    <span>Mar</span>
+                    <span>Apr</span>
+                    <span>May</span>
+                    <span class="analytics-month--current">Jun</span>
+                </div>
+            </div>
+
+            <p class="analytics-disclosure">
+                <span class="analytics-swatch"></span>
+                Illustrative data
+            </p>
+        </div>
+
+    </div>
+</section>
+{% endblock %}
