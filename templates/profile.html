@@ -83,6 +83,7 @@
                                 <th scope="col">Description</th>
                                 <th scope="col">Category</th>
                                 <th scope="col" class="txn-amount">Amount</th>
+                                <th scope="col" class="txn-actions"><span class="visually-hidden">Actions</span></th>
                             </tr>
                         </thead>
                         <tbody>
@@ -92,10 +93,14 @@
                                 <td>{{ txn.description }}</td>
                                 <td><span class="badge badge-{{ txn.category|lower }}">{{ txn.category }}</span></td>
                                 <td class="txn-amount">₹{{ "{:,.2f}".format(txn.amount) }}</td>
+                                <td class="txn-actions">
+                                    <a class="txn-edit" href="{{ url_for('edit_expense', id=txn.id) }}"
+                                       aria-label="Edit {{ txn.description or txn.category }} on {{ txn.date }}">Edit</a>
+                                </td>
                             </tr>
                             {% else %}
                             <tr>
-                                <td colspan="4" class="empty-state">
+                                <td colspan="5" class="empty-state">
                                     {% if filter_active %}
                                     No expenses in this date range.
                                     {% else %}

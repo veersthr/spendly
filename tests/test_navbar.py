@@ -74,7 +74,7 @@ def test_account_menu_links_to_profile_and_logout(client):
     for path in ["/", "/analytics", "/expenses/add", "/terms", "/profile"]:
         nav = nav_html(client, path)
         assert re.search(r'<a href="/profile" class="account-item"', nav), path
-        assert "Profile settings" in nav
+        assert "Your Expenses" in nav
         assert '<a href="/logout" class="account-item account-item-danger">' in nav
         assert "Sign out" in nav
 

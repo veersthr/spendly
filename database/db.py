@@ -115,6 +115,40 @@ def create_expense(user_id, amount, category, date, description=None):
         conn.close()
 
 
+# Edit expense
+def get_expense_by_id(expense_id, user_id):
+    """Row (id, amount, category, date, description) owned by user_id, or None."""
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT id, amount, category, date, description FROM expenses "
+            "WHERE id = ? AND user_id = ?",
+            (expense_id, user_id),
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def update_expense(expense_id, user_id, amount, category, date,
+                   description=None):
+    """Update one expense owned by user_id.
+
+    Returns the number of rows changed: 1 if updated, 0 if the expense does
+    not exist or belongs to another user. user_id and created_at never change.
+    """
+    conn = get_db()
+    try:
+        cursor = conn.execute(
+            "UPDATE expenses SET amount = ?, category = ?, date = ?, "
+            "description = ? WHERE id = ? AND user_id = ?",
+            (amount, category, date, description, expense_id, user_id),
+        )
+        conn.commit()
+        return cursor.rowcount
+    finally:
+        conn.close()
+
+
 # Profile: expense scope (user + optional inclusive date bounds)
 # A fixed SQL fragment: the user filter and the date bounds always travel
 # together, and every value is bound through a `?` placeholder.

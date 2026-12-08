@@ -425,11 +425,6 @@ class TestProfileAndStubs:
         assert "No expenses yet." in html
         assert re.search(r'href="[^"]*/expenses/add"', html)
 
-    def test_edit_stub_unchanged(self, client):
-        login(client)
-        response = client.get("/expenses/1/edit")
-        assert "coming in Step 8" in response.get_data(as_text=True)
-
     def test_delete_stub_unchanged(self, client):
         login(client)
         response = client.get("/expenses/1/delete")
