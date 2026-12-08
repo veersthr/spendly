@@ -1,3 +1,4 @@
+import math
 import os
 import sqlite3
 from datetime import date, datetime, timedelta
@@ -6,6 +7,7 @@ from flask import Flask, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 
 from database.db import (
+    create_expense,
     create_user,
     get_category_totals,
     get_db,
@@ -263,6 +265,99 @@ def profile():
     )
 
 
+# Add expense
+EXPENSE_CATEGORIES = [
+    "Food", "Transport", "Bills", "Health",
+    "Entertainment", "Shopping", "Other",
+]
+MAX_AMOUNT = 10_000_000
+MAX_DESCRIPTION = 200
+AMOUNT_ERROR = "Please enter an amount greater than ₹0."
+CATEGORY_ERROR = "Please choose a category."
+DATE_ERROR = "Please enter a valid date (not in the future)."
+DESCRIPTION_ERROR = "Description must be 200 characters or fewer."
+
+
+def _parse_amount(raw):
+    """Return a positive float with at most 2 decimals, or None if invalid."""
+    text = (raw or "").strip()
+    if not text or "e" in text.lower():
+        return None
+    if "." in text and len(text.split(".", 1)[1]) > 2:
+        return None
+    try:
+        amount = float(text)
+    except ValueError:
+        return None
+    if not math.isfinite(amount) or amount <= 0 or amount > MAX_AMOUNT:
+        return None
+    return amount
+
+
+def validate_expense_form(form, today):
+    """(values, error) for the add-expense form.
+
+    On error, values holds the stripped submitted strings for re-filling the
+    form. On success, values is {"amount": float, "category", "date": ISO,
+    "description": str | None} and error is None.
+    """
+    raw = {
+        key: (form.get(key) or "").strip()
+        for key in ("amount", "category", "date", "description")
+    }
+
+    amount = _parse_amount(raw["amount"])
+    if amount is None:
+        return raw, AMOUNT_ERROR
+    if raw["category"] not in EXPENSE_CATEGORIES:
+        return raw, CATEGORY_ERROR
+    try:
+        spent_on = _parse_iso(raw["date"])
+    except ValueError:
+        spent_on = None
+    if spent_on is None or spent_on > today:
+        return raw, DATE_ERROR
+    if len(raw["description"]) > MAX_DESCRIPTION:
+        return raw, DESCRIPTION_ERROR
+
+    return {
+        "amount": amount,
+        "category": raw["category"],
+        "date": spent_on.isoformat(),
+        "description": raw["description"] or None,
+    }, None
+
+
+@app.route("/expenses/add", methods=["GET", "POST"])
+def add_expense():
+    user_id = session.get("user_id")
+    if not user_id:
+        return redirect(url_for("login"))
+    if get_user_by_id(user_id) is None:
+        session.clear()
+        return redirect(url_for("login"))
+
+    today = date.today()
+    if request.method == "GET":
+        values, error = {"date": today.isoformat()}, None
+    else:
+        values, error = validate_expense_form(request.form, today)
+        if error is None:
+            create_expense(
+                user_id, values["amount"], values["category"],
+                values["date"], values["description"],
+            )
+            return redirect(url_for("profile"))
+
+    return render_template(
+        "add_expense.html",
+        categories=EXPENSE_CATEGORIES,
+        today=today.isoformat(),
+        form=values,
+        error=error,
+    )
+
+
 # ------------------------------------------------------------------ #
 # Placeholder routes — students will implement these                  #
 # ------------------------------------------------------------------ #
@@ -271,11 +366,6 @@ def profile():
 def logout():
     session.clear()
     return redirect(url_for("landing"))
-
-
-@app.route("/expenses/add")
-def add_expense():
-    return "Add expense — coming in Step 7"
 
 
 @app.route("/expenses/<int:id>/edit")

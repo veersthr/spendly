@@ -96,6 +96,25 @@ def get_user_by_id(user_id):
         conn.close()
 
 
+# Add expense
+def create_expense(user_id, amount, category, date, description=None):
+    """Insert one expense for user_id and return its id.
+
+    Raises sqlite3.IntegrityError if user_id does not exist (FKs are on).
+    """
+    conn = get_db()
+    try:
+        cursor = conn.execute(
+            "INSERT INTO expenses (user_id, amount, category, date, description) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (user_id, amount, category, date, description),
+        )
+        conn.commit()
+        return cursor.lastrowid
+    finally:
+        conn.close()
+
+
 # Profile: expense scope (user + optional inclusive date bounds)
 # A fixed SQL fragment: the user filter and the date bounds always travel
 # together, and every value is bound through a `?` placeholder.

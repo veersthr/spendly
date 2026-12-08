@@ -15,7 +15,8 @@ spendly/
 ├── database/
 │   └── db.py           # SQLite helpers: get_db(), init_db(), seed_db(),
 │                       #   get_user_by_email(), create_user(),
-│                       #   get_user_by_id(), get_user_expenses(),
+│                       #   get_user_by_id(), create_expense(),
+│                       #   get_user_expenses(),
 │                       #   get_expense_summary(), get_category_totals()
 │                       #   (last three take optional start_date/end_date)
 ├── templates/
@@ -25,6 +26,7 @@ spendly/
 │   ├── css/
 │   │   ├── style.css       # Global styles
 │   │   ├── landing.css     # Landing-page-only styles
+│   │   ├── add_expense.css # Add-expense-page-only styles
 │   │   └── profile.css     # Profile-page-only styles
 │   └── js/
 │       └── main.js         # Vanilla JS only
@@ -111,7 +113,8 @@ pytest -s
 | `GET /privacy` | Implemented — renders `privacy.html` |
 | `GET /logout` | Implemented (Step 3) — clears session, redirects to `/` |
 | `GET /profile` | Implemented (Steps 5–6) — renders `profile.html` with real DB data for the session user; optional `?start=` / `?end=` (`YYYY-MM-DD`, inclusive) date filter with presets, invalid ranges show an inline error and fall back to all time; redirects to `/login` if logged out or if the session user no longer exists |
-| `GET /expenses/add` | Stub — Step 7 |
+| `GET /expenses/add` | Implemented (Step 7) — renders `add_expense.html` (amount, category, date, description); redirects to `/login` if logged out or if the session user no longer exists |
+| `POST /expenses/add` | Implemented (Step 7) — validates on the server, inserts for the session user via `create_expense()`, redirects to `/profile`; invalid input re-renders the form with an inline error and the submitted values |
 | `GET /expenses/<id>/edit` | Stub — Step 8 |
 | `GET /expenses/<id>/delete` | Stub — Step 9 |
 
@@ -126,7 +129,7 @@ pytest -s
 - **Never put DB logic in route functions** — it belongs in `database/db.py`
 - **Never install new packages** mid-feature without flagging it — keep `requirements.txt` in sync
 - **Never use JS frameworks** — the frontend is intentionally vanilla
-- **`database/db.py` helpers that exist:** `get_db()`, `init_db()`, `seed_db()`, `get_user_by_email()`, `create_user()`, `get_user_by_id()`, `get_user_expenses()`, `get_expense_summary()`, `get_category_totals()` (the last three accept optional `start_date=None, end_date=None` ISO bounds, inclusive; every expense query filters on `user_id = ?` via `_EXPENSE_SCOPE`) — do not assume any others exist until the step that implements them
+- **`database/db.py` helpers that exist:** `get_db()`, `init_db()`, `seed_db()`, `get_user_by_email()`, `create_user()`, `get_user_by_id()`, `create_expense()`, `get_user_expenses()`, `get_expense_summary()`, `get_category_totals()` (the last three accept optional `start_date=None, end_date=None` ISO bounds, inclusive; every expense query filters on `user_id = ?` via `_EXPENSE_SCOPE`) — do not assume any others exist until the step that implements them
 - **FK enforcement is manual** — SQLite foreign keys are off by default; `get_db()` must run `PRAGMA foreign_keys = ON` on every connection
 - **Auth state lives in the Flask session:** `session["user_id"]` and `session["user_name"]` are set on login and cleared on logout. The secret key comes from `SPENDLY_SECRET_KEY` (dev fallback in `app.py`)
 - The app runs on **port 5001**, not the Flask default 5000 — don't change this 

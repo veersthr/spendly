@@ -116,6 +116,26 @@
 }
 
 /* ------------------------------------------------------------------ */
+/* Panel header (title + action)                                       */
+/* ------------------------------------------------------------------ */
+
+.panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+}
+
+.panel-header .panel-title { margin-bottom: 0; }
+
+.panel-action {
+    padding: 0.5rem 1rem;
+    font-size: 0.9rem;
+}
+
+/* ------------------------------------------------------------------ */
 /* Transactions table                                                  */
 /* ------------------------------------------------------------------ */
 
