@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+
+{% block title %}Add expense — Spendly{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/add_expense.css') }}">
+{% endblock %}
+
+{% block content %}
+
+<section class="auth-section expense-section">
+    <div class="auth-container expense-container">
+
+        <div class="auth-header">
+            <h1 class="auth-title">Add an expense</h1>
+            <p class="auth-subtitle">Record what you spent. All amounts are in ₹.</p>
+        </div>
+
+        <div class="auth-card">
+            {% if error %}
+            <div class="auth-error" role="alert">{{ error }}</div>
+            {% endif %}
+
+            <form method="post" action="{{ url_for('add_expense') }}">
+                <div class="form-group">
+                    <label for="amount">Amount</label>
+                    <div class="amount-field">
+                        <span class="amount-prefix" aria-hidden="true">₹</span>
+                        <input type="number" id="amount" name="amount"
+                               class="form-input amount-input"
+                               step="0.01" min="0.01" inputmode="decimal"
+                               placeholder="0.00"
+                               value="{{ form.amount or '' }}"
+                               required autofocus>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="category">Category</label>
+                    <select id="category" name="category" class="form-input" required>
+                        <option value="" disabled{% if not form.category %} selected{% endif %}>Choose a category</option>
+                        {% for c in categories %}
+                        <option value="{{ c }}"{% if form.category == c %} selected{% endif %}>{{ c }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="date">Date</label>
+                    <input type="date" id="date" name="date"
+                           class="form-input" max="{{ today }}"
+                           value="{{ form.date or '' }}"
+                           required>
+                </div>
+
+                <div class="form-group">
+                    <label for="description">Description (optional)</label>
+                    <input type="text" id="description" name="description"
+                           class="form-input" maxlength="200"
+                           placeholder="e.g. Weekly groceries"
+                           value="{{ form.description or '' }}">
+                </div>
+
+                <div class="expense-actions">
+                    <button type="submit" class="btn-submit">Save expense</button>
+                    <a class="btn-ghost expense-cancel" href="{{ url_for('profile') }}">Cancel</a>
+                </div>
+            </form>
+        </div>
+
+    </div>
+</section>
+
+{% endblock %}

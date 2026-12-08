@@ -71,7 +71,10 @@
 
         <div class="profile-panels">
             <div class="profile-panel">
-                <h2 class="panel-title">Transaction history</h2>
+                <div class="panel-header">
+                    <h2 class="panel-title">Transaction history</h2>
+                    <a class="btn-primary panel-action" href="{{ url_for('add_expense') }}">Add expense</a>
+                </div>
                 <div class="txn-table-wrap">
                     <table class="txn-table">
                         <thead>
@@ -97,6 +100,7 @@
                                     No expenses in this date range.
                                     {% else %}
                                     No expenses yet.
+                                    <a href="{{ url_for('add_expense') }}">Add your first expense</a>
                                     {% endif %}
                                 </td>
                             </tr>

@@ -19,6 +19,25 @@
     --border: #e4e1da;
     --border-soft: #eeebe4;
 
+    /* Analytics "coming soon" page (from Figma) */
+    --analytics-surface: #f8faf6;
+    --analytics-border: #d5e1d7;
+    --analytics-badge-bg: #e2efe3;
+    --analytics-badge-ink: #235139;
+    --analytics-title: #142e25;
+    --analytics-body: #435b50;
+    --analytics-divider: #d9e4da;
+    --analytics-note: #496052;
+    --analytics-panel: #16372d;
+    --analytics-panel-label: #bce9cd;
+    --analytics-panel-title: #f2faf4;
+    --analytics-panel-muted: #bdd3c6;
+    --analytics-panel-strong: #d7f8e2;
+    --analytics-grid: #3a5b4e;
+    --analytics-axis: #648778;
+    --analytics-bar: #61967c;
+    --analytics-bar-highlight: #a7efc0;
+
     --font-display: 'DM Serif Display', Georgia, serif;
     --font-body: 'DM Sans', system-ui, sans-serif;
 
@@ -102,6 +121,7 @@ a { color: inherit; text-decoration: none; }
 
 .nav-links a { color: var(--ink-muted); transition: color 0.2s; }
 .nav-links a:hover { color: var(--ink); }
+.nav-links a.is-active { color: var(--ink); font-weight: 600; }
 .nav-user { color: var(--ink-muted); }
 
 .nav-cta {
