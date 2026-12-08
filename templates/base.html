@@ -6,7 +6,7 @@
     <title>{% block title %}Spendly{% endblock %}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     {% block head %}{% endblock %}
 </head>
@@ -15,23 +15,54 @@
     <nav class="navbar">
         <div class="nav-inner">
             <a href="{{ url_for('landing') }}" class="nav-brand">
-                <span class="brand-icon">◈</span>
+                <img src="{{ url_for('static', filename='images/nav/spendly-diamond.svg') }}"
+                     class="brand-mark" width="24" height="24" alt="">
                 <span class="brand-name">Spendly</span>
             </a>
             <div class="nav-links">
                 {% if session.user_id %}
-                <a href="{{ url_for('analytics') }}"
-                   {% if request.endpoint == 'analytics' %}class="is-active" aria-current="page"{% endif %}>Analytics</a>
-                <a href="{{ url_for('profile') }}" title="Your profile"
-                   aria-label="{{ session.user_name }}: your profile"
-                   class="nav-user{% if request.endpoint == 'profile' %} is-active{% endif %}"
-                   {% if request.endpoint == 'profile' %}aria-current="page"{% endif %}>
-                    <span class="nav-user-icon" aria-hidden="true">{{ (session.user_name or '?')[0]|upper }}</span>
-                    <span class="nav-user-name">{{ session.user_name }}</span>
+                {% set initial = (session.user_name or '?')[0]|upper %}
+                <a href="{{ url_for('analytics') }}" aria-label="Analytics"
+                   class="nav-tab{% if request.endpoint == 'analytics' %} is-active{% endif %}"
+                   {% if request.endpoint == 'analytics' %}aria-current="page"{% endif %}>
+                    <img src="{{ url_for('static', filename='images/nav/analytics.svg') }}"
+                         class="nav-tab-icon" width="17" height="17" alt="">
+                    <span class="nav-tab-label">Analytics</span>
                 </a>
-                <a href="{{ url_for('logout') }}" class="nav-cta">Sign out</a>
+                <details class="account-menu" data-account-menu>
+                    <summary class="nav-user" aria-label="Account menu for {{ session.user_name }}">
+                        <span class="nav-user-icon" aria-hidden="true">{{ initial }}</span>
+                        <span class="nav-user-name">{{ session.user_name }}</span>
+                        <img src="{{ url_for('static', filename='images/nav/chevron-down.svg') }}"
+                             class="nav-user-chevron nav-user-chevron-down" width="16" height="16" alt="">
+                        <img src="{{ url_for('static', filename='images/nav/chevron-up.svg') }}"
+                             class="nav-user-chevron nav-user-chevron-up" width="16" height="16" alt="">
+                    </summary>
+                    <div class="account-dropdown">
+                        <div class="account-identity">
+                            <span class="account-avatar" aria-hidden="true">{{ initial }}</span>
+                            <span class="account-text">
+                                <span class="account-name">{{ session.user_name }}</span>
+                                <span class="account-status">Signed in</span>
+                            </span>
+                        </div>
+                        <div class="account-actions">
+                            <a href="{{ url_for('profile') }}" class="account-item"
+                               {% if request.endpoint == 'profile' %}aria-current="page"{% endif %}>
+                                <img src="{{ url_for('static', filename='images/nav/profile.svg') }}"
+                                     width="16" height="16" alt="">
+                                Profile settings
+                            </a>
+                            <a href="{{ url_for('logout') }}" class="account-item account-item-danger">
+                                <img src="{{ url_for('static', filename='images/nav/sign-out.svg') }}"
+                                     width="16" height="16" alt="">
+                                Sign out
+                            </a>
+                        </div>
+                    </div>
+                </details>
                 {% else %}
-                <a href="{{ url_for('login') }}">Sign in</a>
+                <a href="{{ url_for('login') }}" class="nav-signin">Sign in</a>
                 <a href="{{ url_for('register') }}" class="nav-cta">Get started</a>
                 {% endif %}
             </div>
