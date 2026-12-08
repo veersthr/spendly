@@ -3,7 +3,9 @@ import re
 import sqlite3
 from datetime import date, datetime, timedelta
 
-from flask import Flask, redirect, render_template, request, session, url_for
+from flask import (
+    Flask, abort, redirect, render_template, request, session, url_for,
+)
 from werkzeug.security import check_password_hash
 
 from database.db import (
@@ -11,12 +13,14 @@ from database.db import (
     create_user,
     get_category_totals,
     get_db,
+    get_expense_by_id,
     get_expense_summary,
     get_user_by_email,
     get_user_by_id,
     get_user_expenses,
     init_db,
     seed_db,
+    update_expense,
 )
 
 app = Flask(__name__)
@@ -27,6 +31,25 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 with app.app_context():
     init_db()
     seed_db()
+
+
+# ------------------------------------------------------------------ #
+# Helpers                                                             #
+# ------------------------------------------------------------------ #
+
+def current_user():
+    """The logged-in user's row, or None.
+
+    Clears the session when it points at a user that no longer exists, so
+    callers only need to redirect to /login on None.
+    """
+    user_id = session.get("user_id")
+    if not user_id:
+        return None
+    row = get_user_by_id(user_id)
+    if row is None:
+        session.clear()
+    return row
 
 
 # ------------------------------------------------------------------ #
@@ -201,9 +224,13 @@ def format_range_caption(start, end):
 
 # Profile: transactions
 def build_transactions(user_id, start_date=None, end_date=None):
-    """[{"date": "DD Mon YYYY", "description", "category", "amount"}], newest first."""
+    """[{"id", "date": "DD Mon YYYY", "description", "category", "amount"}].
+
+    Newest first.
+    """
     return [
         {
+            "id": r["id"],
             "date": _display_date(r["date"]),
             "description": r["description"] or "",
             "category": r["category"],
@@ -242,13 +269,10 @@ def build_categories(user_id, start_date=None, end_date=None):
 
 @app.route("/profile")
 def profile():
-    user_id = session.get("user_id")
-    if not user_id:
-        return redirect(url_for("login"))
-    row = get_user_by_id(user_id)
+    row = current_user()
     if row is None:
-        session.clear()
         return redirect(url_for("login"))
+    user_id = row["id"]
     start_date, end_date, date_error = parse_date_range(request.args)
     return render_template(
         "profile.html",
@@ -331,12 +355,10 @@ def validate_expense_form(form, today):
 
 @app.route("/expenses/add", methods=["GET", "POST"])
 def add_expense():
-    user_id = session.get("user_id")
-    if not user_id:
+    user = current_user()
+    if user is None:
         return redirect(url_for("login"))
-    if get_user_by_id(user_id) is None:
-        session.clear()
-        return redirect(url_for("login"))
+    user_id = user["id"]
 
     today = date.today()
     if request.method == "GET":
@@ -364,17 +386,60 @@ def add_expense():
     )
 
 
+# Edit expense
+def expense_to_form(row):
+    """Shape a stored expense row as form values (plain strings, no ₹ or commas)."""
+    return {
+        "amount": f"{row['amount']:.2f}",
+        "category": row["category"],
+        "date": row["date"],
+        "description": row["description"] or "",
+    }
+
+
+@app.route("/expenses/<int:id>/edit", methods=["GET", "POST"])
+def edit_expense(id):
+    user = current_user()
+    if user is None:
+        return redirect(url_for("login"))
+    user_id = user["id"]
+    # Ownership is checked before validation, so a foreign id is always 404.
+    expense = get_expense_by_id(id, user_id)
+    if expense is None:
+        abort(404)
+
+    today = date.today()
+    if request.method == "GET":
+        values, error = expense_to_form(expense), None
+    else:
+        values, error = validate_expense_form(request.form, today)
+        if error is None:
+            updated = update_expense(
+                id, user_id, values["amount"], values["category"],
+                values["date"], values["description"],
+            )
+            if not updated:
+                abort(404)  # deleted between the lookup and the update
+            return redirect(url_for("profile"))
+
+    return render_template(
+        "edit_expense.html",
+        expense_id=id,
+        categories=EXPENSE_CATEGORIES,
+        today=today.isoformat(),
+        form=values,
+        error=error,
+    )
+
+
 # ------------------------------------------------------------------ #
 # Placeholder routes — students will implement these                  #
 # ------------------------------------------------------------------ #
 
 @app.route("/analytics")
 def analytics():
-    user_id = session.get("user_id")
-    if not user_id:
-        return redirect(url_for("login"))
-    if get_user_by_id(user_id) is None:
-        session.clear()
+    user = current_user()
+    if user is None:
         return redirect(url_for("login"))
     return render_template("analytics.html")
 
@@ -383,11 +448,6 @@ def analytics():
 def logout():
     session.clear()
     return redirect(url_for("landing"))
-
-
-@app.route("/expenses/<int:id>/edit")
-def edit_expense(id):
-    return "Edit expense — coming in Step 8"
 
 
 @app.route("/expenses/<int:id>/delete")
