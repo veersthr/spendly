@@ -38,6 +38,22 @@
     --analytics-bar: #61967c;
     --analytics-bar-highlight: #a7efc0;
 
+    /* Navbar + account menu tokens (from Figma) */
+    --nav-height: 72px;
+    --nav-border: #dce4dc;
+    --nav-ink: #182c24;
+    --nav-ink-muted: #52645a;
+    --nav-accent-ink: #24573f;
+    --nav-avatar-ink: #205139;
+    --nav-tab-bg: #f2f6f2;
+    --nav-avatar-bg: #e9f2eb;
+    --nav-avatar-bg-open: #cae0d0;
+    --nav-user-border: #d2ded5;
+    --nav-user-border-open: #afcab8;
+    --nav-danger: #963a3c;
+    --nav-menu-shadow: 0 2px 2.5px rgba(27, 48, 36, 0.06),
+                       0 9px 12px rgba(27, 48, 36, 0.12);
+
     --font-display: 'DM Serif Display', Georgia, serif;
     --font-body: 'DM Sans', system-ui, sans-serif;
 
@@ -80,15 +96,15 @@ a { color: inherit; text-decoration: none; }
     position: sticky;
     top: 0;
     z-index: 100;
-    background: var(--paper);
-    border-bottom: 1px solid var(--border);
+    background: var(--paper-card);
+    border-bottom: 1px solid var(--nav-border);
     padding: 0 2rem;
 }
 
 .nav-inner {
     max-width: var(--max-width);
     margin: 0 auto;
-    height: 60px;
+    height: var(--nav-height);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -97,70 +113,231 @@ a { color: inherit; text-decoration: none; }
 .nav-brand {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 9px;
     font-family: var(--font-body);
-    font-weight: 600;
-    font-size: 1.1rem;
-    color: var(--ink);
+    font-weight: 700;
+    font-size: 21px;
+    line-height: 27px;
+    letter-spacing: -0.55px;
+    color: var(--nav-ink);
 }
 
+.brand-mark { display: block; flex-shrink: 0; }
+
+/* Footer still uses the text diamond */
 .brand-icon {
     color: var(--accent);
     font-size: 1.3rem;
 }
 
-.brand-name { color: var(--ink); }
+.brand-name { color: var(--nav-ink); }
 
 .nav-links {
     display: flex;
     align-items: center;
-    gap: 1.5rem;
+    gap: 14px;
     font-size: 0.9rem;
     font-weight: 500;
 }
 
-.nav-links a { color: var(--ink-muted); transition: color 0.2s; }
-.nav-links a:hover { color: var(--ink); }
-.nav-links a.is-active { color: var(--ink); font-weight: 600; }
-.nav-links a.nav-user {
+/* Logged-out links */
+.nav-signin { color: var(--ink-muted); transition: color 0.2s; }
+.nav-signin:hover { color: var(--ink); }
+
+.nav-cta {
+    background: var(--ink);
+    color: var(--paper);
+    padding: 0.45rem 1.1rem;
+    border-radius: var(--radius-sm);
+    transition: background 0.2s;
+}
+
+.nav-cta:hover { background: var(--accent); }
+
+/* Analytics tab */
+.nav-tab {
     display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.25rem 0.75rem 0.25rem 0.25rem;
-    border: 1px solid var(--border);
-    border-radius: 999px;
+    gap: 7px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    background: var(--nav-tab-bg);
+    color: var(--nav-accent-ink);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 20px;
+    transition: box-shadow 0.2s;
 }
-.nav-links a.nav-user:hover,
-.nav-links a.nav-user.is-active { border-color: var(--ink-faint); }
 
-.nav-user-icon {
+.nav-tab:hover,
+.nav-tab.is-active { box-shadow: inset 0 0 0 1px var(--nav-user-border-open); }
+
+.nav-tab-icon { display: block; flex-shrink: 0; }
+
+/* Profile button + account menu (a <details> so it works without JS) */
+.account-menu { position: relative; }
+
+.nav-user {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px 6px 6px;
+    background: var(--paper-card);
+    border: 1px solid var(--nav-user-border);
+    border-radius: 24px;
+    color: var(--nav-ink);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 20px;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+    transition: background 0.2s, border-color 0.2s;
+}
+
+.nav-user::-webkit-details-marker { display: none; }
+.nav-user::marker { content: ""; }
+
+.nav-user:hover,
+.account-menu[open] .nav-user {
+    background: var(--nav-avatar-bg);
+    border-color: var(--nav-user-border-open);
+}
+
+.nav-user:focus-visible,
+.nav-tab:focus-visible,
+.account-item:focus-visible {
+    outline: 2px solid var(--nav-accent-ink);
+    outline-offset: 2px;
+}
+
+.nav-user-icon,
+.account-avatar {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.75rem;
-    height: 1.75rem;
+    flex-shrink: 0;
     border-radius: 50%;
-    background: var(--accent-light);
-    color: var(--accent);
-    font-size: 0.8rem;
+    background: var(--nav-avatar-bg);
+    color: var(--nav-avatar-ink);
     font-weight: 600;
 }
 
-.nav-cta {
-    background: var(--ink) !important;
-    color: var(--paper) !important;
-    padding: 0.45rem 1.1rem;
-    border-radius: var(--radius-sm);
-    transition: background 0.2s !important;
+.nav-user-icon {
+    width: 32px;
+    height: 32px;
+    font-size: 13px;
+    line-height: 17px;
 }
 
-.nav-cta:hover { background: var(--accent) !important; }
+.account-menu[open] .nav-user-icon,
+.nav-user:hover .nav-user-icon { background: var(--nav-avatar-bg-open); }
+
+.nav-user-name {
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nav-user-chevron { display: block; flex-shrink: 0; }
+.nav-user-chevron-up,
+.account-menu[open] .nav-user-chevron-down { display: none; }
+.account-menu[open] .nav-user-chevron-up { display: block; }
+
+.account-dropdown {
+    position: absolute;
+    top: calc(100% + 24px);
+    right: 0;
+    width: 248px;
+    padding: 6px 0;
+    background: var(--paper-card);
+    border: 1px solid var(--nav-border);
+    border-radius: 14px;
+    box-shadow: var(--nav-menu-shadow);
+}
+
+.account-identity {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--nav-border);
+}
+
+.account-avatar {
+    width: 40px;
+    height: 40px;
+    font-size: 16px;
+    line-height: 21px;
+}
+
+.account-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.account-name {
+    color: var(--nav-ink);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 19px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.account-status {
+    color: var(--nav-ink-muted);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+}
+
+.account-actions {
+    display: flex;
+    flex-direction: column;
+    padding: 4px 6px 0;
+}
+
+.account-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 10px;
+    border-radius: 8px;
+    color: var(--nav-ink);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+}
+
+.account-item + .account-item {
+    margin-top: 1px;
+    position: relative;
+}
+
+.account-item + .account-item::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: var(--nav-border);
+}
+
+.account-item:hover { background: var(--nav-tab-bg); }
+.account-item-danger { color: var(--nav-danger); }
+.account-item img { display: block; flex-shrink: 0; }
 
 /* ------------------------------------------------------------------ */
 /* Main                                                                */
 /* ------------------------------------------------------------------ */
 
-.main-content { min-height: calc(100vh - 60px - 100px); }
+.main-content { min-height: calc(100vh - var(--nav-height) - 100px); }
 
 /* ------------------------------------------------------------------ */
 /* Hero                                                                */
@@ -416,7 +593,7 @@ a { color: inherit; text-decoration: none; }
 /* ------------------------------------------------------------------ */
 
 .auth-section {
-    min-height: calc(100vh - 60px - 100px);
+    min-height: calc(100vh - var(--nav-height) - 100px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -627,10 +804,15 @@ a { color: inherit; text-decoration: none; }
 }
 
 @media (max-width: 600px) {
-    .nav-links a:not(.nav-cta):not(.nav-user) { display: none; }
-    /* Keep the profile link on phones, but show only the initial. */
-    .nav-links a.nav-user { padding: 0.25rem; }
+    /* Navbar: icon-only tab, avatar-only profile button */
+    .navbar { padding: 0 1rem; }
+    .nav-links { gap: 10px; }
+    .nav-signin { display: none; }
+    .nav-tab { padding: 10px; }
+    .nav-tab-label,
     .nav-user-name { display: none; }
+    .nav-user { gap: 4px; padding: 5px 8px 5px 5px; }
+    .account-dropdown { width: min(248px, calc(100vw - 2rem)); }
     .hero { padding: 3rem 1rem 2rem; }
     .legal-section { padding: 3rem 1rem; }
     .legal-card { padding: 1.5rem; }

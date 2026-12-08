@@ -4,7 +4,12 @@ import re
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEMO = {"email": "demo@spendly.com", "password": "demo123"}
 HEX_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
-ACTIVE_LINK = 'class="is-active" aria-current="page">Analytics</a>'
+ANALYTICS_LINK = re.compile(r'<a href="/analytics"[^>]*>')
+
+
+def analytics_link(html):
+    match = ANALYTICS_LINK.search(html)
+    return match.group(0) if match else None
 
 
 def login(client):
@@ -47,20 +52,24 @@ def test_analytics_renders_coming_soon_page(client):
 
 def test_nav_link_hidden_when_logged_out(client):
     html = client.get("/").get_data(as_text=True)
-    assert ">Analytics</a>" not in html
+    assert analytics_link(html) is None
 
 
 def test_nav_link_visible_when_logged_in(client):
     login(client)
     html = client.get("/profile").get_data(as_text=True)
-    assert 'href="/analytics"' in html
-    assert ACTIVE_LINK not in html
+    link = analytics_link(html)
+    assert link is not None
+    assert "is-active" not in link
+    assert 'aria-current="page"' not in link
 
 
 def test_nav_link_active_on_analytics_page(client):
     login(client)
     html = client.get("/analytics").get_data(as_text=True)
-    assert ACTIVE_LINK in html
+    link = analytics_link(html)
+    assert "is-active" in link
+    assert 'aria-current="page"' in link
 
 
 def test_analytics_assets_exist():
