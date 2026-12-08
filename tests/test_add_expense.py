@@ -531,3 +531,58 @@ class TestValidateExpenseForm:
     def test_missing_keys_do_not_crash(self):
         _, error = validate_expense_form({}, self.FIXED_TODAY)
         assert error == AMOUNT_ERROR
+
+
+# ---------- review fixes ----------
+
+class TestStrictAmountFormat:
+    @pytest.mark.parametrize(
+        "amount",
+        ["1_0", "١٠", "+5", "1e3", "1E3", "5,00", "0x10", "--5"],
+    )
+    def test_odd_number_formats_rejected(self, client, amount):
+        login(client)
+        before = expense_count()
+        response = post_expense(client, amount=amount)
+        assert response.status_code == 200
+        assert AMOUNT_ERROR in response.get_data(as_text=True)
+        assert expense_count() == before
+
+    @pytest.mark.parametrize(
+        "amount,stored", [(".5", 0.5), ("5.", 5.0), (" 12.50 ", 12.5)]
+    )
+    def test_plain_decimal_forms_accepted(self, client, amount, stored):
+        login(client)
+        response = post_expense(client, amount=amount)
+        assert response.status_code == 302
+        assert latest_expense()["amount"] == stored
+
+
+class TestUserDeletedDuringInsert:
+    def test_integrity_error_clears_session_and_redirects(
+        self, client, monkeypatch
+    ):
+        import sqlite3
+
+        import app as app_module
+
+        def fail(*args, **kwargs):
+            raise sqlite3.IntegrityError("FOREIGN KEY constraint failed")
+
+        login(client)
+        monkeypatch.setattr(app_module, "create_expense", fail)
+        response = post_expense(client)
+        assert response.status_code == 302
+        assert response.headers["Location"].endswith("/login")
+        with client.session_transaction() as sess:
+            assert "user_id" not in sess
+
+
+class TestCategorySelectStyle:
+    def test_select_has_themed_chevron(self):
+        css = read_file("static", "css", "add_expense.css")
+        rule = css[css.index("select.form-input"):]
+        rule = rule[:rule.index("}")]
+        assert "appearance: none" in rule
+        assert "background-image" in rule
+        assert "var(--ink-muted)" in rule

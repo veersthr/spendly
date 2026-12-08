@@ -1,5 +1,5 @@
-import math
 import os
+import re
 import sqlite3
 from datetime import date, datetime, timedelta
 
@@ -278,18 +278,19 @@ DATE_ERROR = "Please enter a valid date (not in the future)."
 DESCRIPTION_ERROR = "Description must be 200 characters or fewer."
 
 
+# Plain ASCII digits with at most 2 decimals ("499", "499.9", "499.99", ".5").
+# Rejects what float() would otherwise accept: signs, exponents ("1e3"),
+# "nan"/"inf", underscores ("1_0") and non-ASCII digits.
+_AMOUNT_PATTERN = re.compile(r"(?:[0-9]+(?:\.[0-9]{0,2})?|\.[0-9]{1,2})")
+
+
 def _parse_amount(raw):
     """Return a positive float with at most 2 decimals, or None if invalid."""
     text = (raw or "").strip()
-    if not text or "e" in text.lower():
+    if not _AMOUNT_PATTERN.fullmatch(text):
         return None
-    if "." in text and len(text.split(".", 1)[1]) > 2:
-        return None
-    try:
-        amount = float(text)
-    except ValueError:
-        return None
-    if not math.isfinite(amount) or amount <= 0 or amount > MAX_AMOUNT:
+    amount = float(text)
+    if amount <= 0 or amount > MAX_AMOUNT:
         return None
     return amount
 
@@ -343,10 +344,15 @@ def add_expense():
     else:
         values, error = validate_expense_form(request.form, today)
         if error is None:
-            create_expense(
-                user_id, values["amount"], values["category"],
-                values["date"], values["description"],
-            )
+            try:
+                create_expense(
+                    user_id, values["amount"], values["category"],
+                    values["date"], values["description"],
+                )
+            except sqlite3.IntegrityError:
+                # The user was deleted between the check above and the insert.
+                session.clear()
+                return redirect(url_for("login"))
             return redirect(url_for("profile"))
 
     return render_template(
