@@ -1,0 +1,9 @@
+.claude/
+.venv/
+venv/
+tests/
+images/
+file.txt
+*.db
+__pycache__/
+.pytest_cache/
