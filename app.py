@@ -11,6 +11,7 @@ from werkzeug.security import check_password_hash
 from database.db import (
     create_expense,
     create_user,
+    delete_expense as db_delete_expense,
     get_category_totals,
     get_db,
     get_expense_by_id,
@@ -432,6 +433,40 @@ def edit_expense(id):
     )
 
 
+# Delete expense
+def expense_to_summary(row):
+    """Shape a stored expense row for the delete confirmation page."""
+    return {
+        "id": row["id"],
+        "amount": row["amount"],
+        "category": row["category"],
+        "date": _display_date(row["date"]),
+        "description": row["description"],  # None -> "No description"
+    }
+
+
+@app.route("/expenses/<int:id>/delete", methods=["GET", "POST"])
+def delete_expense(id):
+    user = current_user()
+    if user is None:
+        return redirect(url_for("login"))
+    user_id = user["id"]
+    # Ownership is checked first, so a foreign id is always 404.
+    expense = get_expense_by_id(id, user_id)
+    if expense is None:
+        abort(404)
+
+    # Only POST deletes; GET just renders the confirmation page.
+    if request.method == "POST":
+        if not db_delete_expense(id, user_id):
+            abort(404)  # deleted between the lookup and the delete
+        return redirect(url_for("profile"))
+
+    return render_template(
+        "delete_expense.html", expense=expense_to_summary(expense)
+    )
+
+
 # ------------------------------------------------------------------ #
 # Placeholder routes — students will implement these                  #
 # ------------------------------------------------------------------ #
@@ -448,11 +483,6 @@ def analytics():
 def logout():
     session.clear()
     return redirect(url_for("landing"))
-
-
-@app.route("/expenses/<int:id>/delete")
-def delete_expense(id):
-    return "Delete expense — coming in Step 9"
 
 
 if __name__ == "__main__":

@@ -425,11 +425,6 @@ class TestProfileAndStubs:
         assert "No expenses yet." in html
         assert re.search(r'href="[^"]*/expenses/add"', html)
 
-    def test_delete_stub_unchanged(self, client):
-        login(client)
-        response = client.get("/expenses/1/delete")
-        assert "coming in Step 9" in response.get_data(as_text=True)
-
 
 # ---------- static checks ----------
 
