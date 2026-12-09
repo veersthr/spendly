@@ -149,6 +149,24 @@ def update_expense(expense_id, user_id, amount, category, date,
         conn.close()
 
 
+# Delete expense
+def delete_expense(expense_id, user_id):
+    """Hard-delete one expense owned by user_id.
+
+    Returns rows deleted: 1 if deleted, 0 if missing or owned by another user.
+    """
+    conn = get_db()
+    try:
+        cursor = conn.execute(
+            "DELETE FROM expenses WHERE id = ? AND user_id = ?",
+            (expense_id, user_id),
+        )
+        conn.commit()
+        return cursor.rowcount
+    finally:
+        conn.close()
+
+
 # Profile: expense scope (user + optional inclusive date bounds)
 # A fixed SQL fragment: the user filter and the date bounds always travel
 # together, and every value is bound through a `?` placeholder.

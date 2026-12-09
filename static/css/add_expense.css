@@ -57,3 +57,51 @@ select.form-input {
     display: block;
     text-align: center;
 }
+
+/* Delete confirmation */
+.expense-summary {
+    margin: 0 0 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.expense-summary-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.expense-summary-row:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+}
+
+.expense-summary dt {
+    color: var(--ink-muted);
+    font-size: 0.875rem;
+}
+
+.expense-summary dd {
+    margin: 0;
+    color: var(--ink);
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+.expense-summary-amount {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.btn-submit.btn-danger {
+    background: var(--danger);
+    color: var(--paper-card);
+}
+
+.btn-submit.btn-danger:hover,
+.btn-submit.btn-danger:focus-visible {
+    background: var(--danger-dark);
+}
