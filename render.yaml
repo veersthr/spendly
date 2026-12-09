@@ -1,0 +1,18 @@
+# Render Blueprint for Spendly. Spec: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: spendly
+    runtime: python
+    plan: free # no persistent disk: the SQLite data resets on restart or idle
+    region: singapore # can't be changed after creation
+    branch: main
+    buildCommand: pip install -r requirements.txt
+    # One worker: several would race to seed the demo user at startup.
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 4
+    healthCheckPath: /
+    autoDeployTrigger: commit
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: SPENDLY_SECRET_KEY
+        generateValue: true
