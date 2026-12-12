@@ -2,7 +2,7 @@ import json
 import os
 import secrets
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 from dotenv import load_dotenv
 from flask import (
@@ -24,12 +24,18 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 import database.db as db  # noqa: E402  (confirm outcome constants)
 from database.db import (  # noqa: E402
+    add_chat_exchange,
     cancel_pending_action,
     confirm_pending_action,
+    create_chat_thread,
     create_expense,
     create_user,
+    delete_chat_thread as db_delete_chat_thread,
     delete_expense as db_delete_expense,
     get_category_totals,
+    get_chat_messages,
+    get_chat_thread,
+    get_chat_threads,
     get_db,
     get_expense_by_id,
     get_expense_summary,
@@ -533,11 +539,130 @@ def describe_saved_action(action, values):
     )
 
 
+# Saved chats (Step 13): the last chatbot.HISTORY_LIMIT messages of a thread
+# go to the model; the sidebar lists up to THREAD_LIST_LIMIT threads.
+THREAD_LIST_LIMIT = 50
+THREAD_TITLE_MAX = 60
+# SQLite's largest INTEGER. A bigger id can't match a row, and passing one to
+# sqlite3 raises OverflowError, so ids are checked against it first (404/400).
+MAX_DB_ID = 2**63 - 1
+# Flask converter for chat ids in URLs: out-of-range ids get a 404 at routing.
+CHAT_ID = f"int(min=1, max={MAX_DB_ID})"
+
+
+def make_thread_title(message):
+    """A thread title from its first message: whitespace collapsed, at most
+    THREAD_TITLE_MAX characters, ending in an ellipsis when cut."""
+    title = " ".join(message.split())
+    if len(title) > THREAD_TITLE_MAX:
+        title = title[: THREAD_TITLE_MAX - 1].rstrip() + "…"
+    return title
+
+
+def local_date_iso(utc_stamp):
+    """SQLite's UTC 'YYYY-MM-DD HH:MM:SS' -> the server's local 'YYYY-MM-DD',
+    so the sidebar date agrees with date.today() used everywhere else."""
+    try:
+        moment = datetime.strptime(utc_stamp, "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return (utc_stamp or "")[:10]
+    return moment.replace(tzinfo=timezone.utc).astimezone().date().isoformat()
+
+
+def build_thread_list(rows, active_id):
+    """Sidebar entries for the user's threads."""
+    return [
+        {
+            "id": row["id"],
+            "title": row["title"],
+            "date": _display_date(local_date_iso(row["updated_at"])),
+            "url": url_for("chat", thread=row["id"]),
+            "delete_url": url_for("delete_chat_thread", thread_id=row["id"]),
+            "active": row["id"] == active_id,
+        }
+        for row in rows
+    ]
+
+
+def is_db_id(value):
+    """True for an int (not bool) in SQLite's id range 1..MAX_DB_ID."""
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 1 <= value <= MAX_DB_ID
+    )
+
+
+def parse_thread_arg(raw):
+    """?thread= as a thread id; None when absent; 404 when malformed.
+
+    Not request.args.get(type=int): that turns "abc" into None, which would
+    show an empty new chat instead of the 404 the spec asks for.
+    """
+    if raw is None:
+        return None
+    if not (raw.isascii() and raw.isdigit()) or not is_db_id(int(raw)):
+        abort(404)
+    return int(raw)
+
+
+def parse_thread_id(data):
+    """The JSON body's thread_id: None for a new chat; 400 when not an id."""
+    thread_id = data.get("thread_id")
+    if thread_id is not None and not is_db_id(thread_id):
+        abort(400)
+    return thread_id
+
+
+def load_history(thread_id, user_id):
+    """The thread's last chatbot.HISTORY_LIMIT messages as role/content dicts."""
+    rows = get_chat_messages(thread_id, user_id, limit=chatbot.HISTORY_LIMIT)
+    return [{"role": row["role"], "content": row["content"]} for row in rows]
+
+
+def thread_payload(thread_id, title):
+    """The thread keys of the POST /chat/message reply."""
+    return {
+        "thread_id": thread_id,
+        "thread_url": url_for("chat", thread=thread_id),
+        "thread_title": title,
+        "thread_delete_url": url_for("delete_chat_thread", thread_id=thread_id),
+    }
+
+
+def prepared_card(action_id, user_id):
+    """The Confirm card for a prepared action, or None."""
+    if not action_id:
+        return None
+    row = get_pending_action(action_id, user_id)
+    if row is None:
+        app.logger.warning("Prepared action %s not found", action_id)
+        return None
+    return build_action_card(row)
+
+
 @app.route("/chat")
 def chat():
-    if current_user() is None:
+    user = current_user()
+    if user is None:
         return redirect(url_for("login"))
-    return render_template("chat.html", available=chatbot.is_available())
+    thread_id = parse_thread_arg(request.args.get("thread"))
+    thread, messages = None, []
+    if thread_id is not None:
+        thread = get_chat_thread(thread_id, user["id"])
+        if thread is None:
+            abort(404)
+        messages = get_chat_messages(thread_id, user["id"])
+    threads = build_thread_list(
+        get_chat_threads(user["id"], THREAD_LIST_LIMIT), thread_id
+    )
+    return render_template(
+        "chat.html",
+        available=chatbot.is_available(),
+        threads=threads,
+        thread=thread,
+        messages=messages,
+    )
 
 
 @app.route("/chat/message", methods=["POST"])
@@ -549,25 +674,56 @@ def chat_message():
     message = data.get("message")
     if not isinstance(message, str) or not message.strip():
         abort(400)
+    message = message.strip()
+    # The user id always comes from the session, never from the request body.
+    uid = user["id"]
+    thread_id = parse_thread_id(data)
+    thread = None
+    if thread_id is not None:
+        thread = get_chat_thread(thread_id, uid)
+        if thread is None:
+            abort(404)
     if not chatbot.is_available():
         abort(503)
-    # The user id always comes from the session, never from the request body.
+
+    created = thread is None
+    if created:
+        title, history = make_thread_title(message), []
+        thread_id = create_chat_thread(uid, title)
+    else:
+        title, history = thread["title"], load_history(thread_id, uid)
+
     try:
-        result = chatbot.answer(message.strip(), user["id"])
+        result = chatbot.answer(message, uid, history=history, thread_id=thread_id)
+        saved = add_chat_exchange(thread_id, uid, message, result["reply"])
     except Exception:
         app.logger.exception("Chat request failed")
+        if created:
+            # Leave no empty thread behind when the first reply or its save
+            # fails (its pending actions go with it by cascade).
+            db_delete_chat_thread(thread_id, uid)
         abort(503)
-    card = None
-    if result.get("action_id"):
-        row = get_pending_action(result["action_id"], user["id"])
-        if row is None:
-            app.logger.warning("Prepared action %s not found", result["action_id"])
-        else:
-            card = build_action_card(row)
-    return jsonify(reply=result["reply"], action=card)
+    if not saved:
+        # The thread was deleted (in another tab) while the model answered.
+        app.logger.warning("Chat thread %s deleted before saving", thread_id)
+        abort(404)
+
+    return jsonify(
+        reply=result["reply"],
+        action=prepared_card(result.get("action_id"), uid),
+        **thread_payload(thread_id, title),
+    )
 
 
-@app.route("/chat/actions/<int:action_id>/confirm", methods=["POST"])
+@app.route(f"/chat/threads/<{CHAT_ID}:thread_id>/delete", methods=["POST"])
+def delete_chat_thread(thread_id):
+    user = require_chat_user()
+    if db_delete_chat_thread(thread_id, user["id"]) == 0:
+        abort(404)
+    return jsonify(status="deleted", chat_url=url_for("chat"))
+
+
+@app.route(f"/chat/actions/<{CHAT_ID}:action_id>/confirm", methods=["POST"])
 def confirm_chat_action(action_id):
     user = require_chat_user()
     try:
@@ -590,7 +746,7 @@ def confirm_chat_action(action_id):
     )
 
 
-@app.route("/chat/actions/<int:action_id>/cancel", methods=["POST"])
+@app.route(f"/chat/actions/<{CHAT_ID}:action_id>/cancel", methods=["POST"])
 def cancel_chat_action(action_id):
     user = require_chat_user()
     if cancel_pending_action(action_id, user["id"]):

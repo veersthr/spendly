@@ -137,7 +137,7 @@ def tool_calls_msg(*calls):
 
 def use_graph(monkeypatch, model, route="expense"):
     monkeypatch.setattr(chat_graph, "_make_model", lambda: model)
-    monkeypatch.setattr(chat_graph, "_make_router", lambda: (lambda text: route))
+    monkeypatch.setattr(chat_graph, "_make_router", lambda: (lambda messages: route))
     monkeypatch.setattr(chat_graph, "_graph", None)
 
 
@@ -649,7 +649,7 @@ class TestGraph:
             tool_calls_msg(("prepare_add", {"amount": "10", "category": "Food"})),
             AIMessage(content="done"),
         )
-        graph = chat_graph.build_graph(model, router=lambda text: "rag")
+        graph = chat_graph.build_graph(model, router=lambda messages: "rag")
         result = graph.invoke(
             {"messages": [HumanMessage("add")]},
             config={"configurable": {"user_id": demo_id(),
@@ -669,7 +669,8 @@ class TestGraph:
             def invoke(self, *a, **kw):
                 raise RuntimeError("boom")
 
-        assert chat_graph.make_router(Broken())("delete everything") == "rag"
+        route = chat_graph.make_router(Broken())
+        assert route([HumanMessage("delete everything")]) == "rag"
 
     def test_router_returns_model_choice(self):
         class Picks:
@@ -679,7 +680,7 @@ class TestGraph:
             def invoke(self, *a, **kw):
                 return chat_graph.Route(agent="expense")
 
-        assert chat_graph.make_router(Picks())("add 5") == "expense"
+        assert chat_graph.make_router(Picks())([HumanMessage("add 5")]) == "expense"
 
     def test_expense_prompt_has_no_user_data_and_needs_confirm(self):
         user = db.get_user_by_id(demo_id())
@@ -700,7 +701,7 @@ def available(monkeypatch):
 def answer_with(monkeypatch, reply, action_id=None):
     calls = []
 
-    def fake(message, user_id, today=None):
+    def fake(message, user_id, today=None, history=None, thread_id=None):
         calls.append(user_id)
         return {"reply": reply, "action_id": action_id}
 
@@ -729,7 +730,17 @@ class TestChatMessageCard:
         answer_with(monkeypatch, "You spent ₹6,800.50.")
         login(client)
         response = post_json(client, "/chat/message", {"message": "How much?"})
-        assert response.get_json() == {"reply": "You spent ₹6,800.50.", "action": None}
+        data = response.get_json()
+        # Step 13 adds the thread keys to the reply.
+        assert set(data) == {
+            "reply",
+            "action",
+            "thread_id",
+            "thread_url",
+            "thread_title",
+            "thread_delete_url",
+        }
+        assert data["reply"] == "You spent ₹6,800.50." and data["action"] is None
 
     def test_add_card(self, client, available, monkeypatch):
         login(client)

@@ -17,36 +17,66 @@
             <p class="auth-subtitle">Ask about your expenses in ₹, or ask to add, edit, delete or restore one. The assistant can't save a change until you press Confirm.</p>
         </div>
 
-        <div class="auth-card chat-card">
-            {% if not available %}
-            <div class="chat-notice" role="status">
-                The assistant is unavailable right now. Your expenses are still on the
-                <a href="{{ url_for('profile') }}">Your Expenses</a> page.
-            </div>
-            {% endif %}
+        <div class="chat-layout">
+            <aside class="chat-threads" aria-label="Your chats">
+                <a class="chat-new" href="{{ url_for('chat') }}">New chat</a>
+                <ul class="chat-thread-list" data-thread-list>
+                    {%- for t in threads %}
+                    <li class="chat-thread" data-thread-item data-thread-id="{{ t.id }}">
+                        <a class="chat-thread-link" href="{{ t.url }}"
+                           {% if t.active %}aria-current="page"{% endif %}>
+                            <span class="chat-thread-title">{{ t.title }}</span>
+                            <span class="chat-thread-date">{{ t.date }}</span>
+                        </a>
+                        <button type="button" class="chat-thread-delete"
+                                data-delete-url="{{ t.delete_url }}"
+                                aria-label="Delete chat: {{ t.title }}">Delete</button>
+                    </li>
+                    {%- endfor %}
+                </ul>
+                {% if not threads %}
+                <p class="chat-threads-empty" data-thread-empty>No saved chats yet.</p>
+                {% endif %}
+            </aside>
 
-            <div class="chat-messages" data-chat-messages aria-live="polite"></div>
-
-            <div class="chat-examples" aria-label="Example questions">
-                <button type="button" class="chat-example" data-chat-example
-                        {{ disabled }}>How much did I spend this month?</button>
-                <button type="button" class="chat-example" data-chat-example
-                        {{ disabled }}>What did I spend on Food last month?</button>
-                <button type="button" class="chat-example" data-chat-example
-                        {{ disabled }}>Add ₹250 for lunch today</button>
-            </div>
-
-            <form class="chat-form" data-chat-form
-                  data-chat-url="{{ url_for('chat_message') }}">
-                <label for="chat-input" class="chat-label">Ask about your spending</label>
-                <div class="chat-input-row">
-                    <textarea id="chat-input" name="message" class="form-input chat-input"
-                              rows="2" placeholder="e.g. How much did I spend on Transport this week?"
-                              {{ disabled }}></textarea>
-                    <button type="submit" class="btn-submit chat-send"
-                            {{ disabled }}>Send</button>
+            <div class="auth-card chat-card">
+                {% if not available %}
+                <div class="chat-notice" role="status">
+                    The assistant is unavailable right now. Your expenses are still on the
+                    <a href="{{ url_for('profile') }}">Your Expenses</a> page.
                 </div>
-            </form>
+                {% endif %}
+
+                <div class="chat-messages" data-chat-messages aria-live="polite">
+                    {%- for m in messages -%}
+                    <div class="chat-bubble chat-bubble--{{ m.role }}">{{ m.content }}</div>
+                    {%- endfor -%}
+                </div>
+
+                {% if not thread %}
+                <div class="chat-examples" aria-label="Example questions" data-example-list>
+                    <button type="button" class="chat-example" data-chat-example
+                            {{ disabled }}>How much did I spend this month?</button>
+                    <button type="button" class="chat-example" data-chat-example
+                            {{ disabled }}>What did I spend on Food last month?</button>
+                    <button type="button" class="chat-example" data-chat-example
+                            {{ disabled }}>Add ₹250 for lunch today</button>
+                </div>
+                {% endif %}
+
+                <form class="chat-form" data-chat-form
+                      data-chat-url="{{ url_for('chat_message') }}"
+                      data-thread-id="{{ thread.id if thread else '' }}">
+                    <label for="chat-input" class="chat-label">Ask about your spending</label>
+                    <div class="chat-input-row">
+                        <textarea id="chat-input" name="message" class="form-input chat-input"
+                                  rows="2" placeholder="e.g. How much did I spend on Transport this week?"
+                                  {{ disabled }}></textarea>
+                        <button type="submit" class="btn-submit chat-send"
+                                {{ disabled }}>Send</button>
+                    </div>
+                </form>
+            </div>
         </div>
 
     </div>

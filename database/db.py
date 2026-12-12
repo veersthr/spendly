@@ -303,18 +303,22 @@ def restore_expense(expense_id, user_id, conn=None):
 
 # Chat pending actions (Step 12). A change the Expense agent prepared waits
 # here until the user presses Confirm or Cancel.
-def create_pending_action(user_id, action, expense_id, payload, ttl_minutes=10):
+def create_pending_action(
+    user_id, action, expense_id, payload, ttl_minutes=10, thread_id=None
+):
     """Insert a 'pending' action and return its id.
 
     payload is a dict {"new": values | None, "old": values | None}; it is
     stored as JSON. expires_at uses SQLite's UTC clock, like the checks below.
+    thread_id links the action to the chat thread it was prepared in (Step 13).
     """
     _, action_id = _write(
         "INSERT INTO pending_actions "
-        "(user_id, action, expense_id, payload, expires_at) "
-        "VALUES (?, ?, ?, ?, datetime('now', ?))",
+        "(user_id, thread_id, action, expense_id, payload, expires_at) "
+        "VALUES (?, ?, ?, ?, ?, datetime('now', ?))",
         (
             user_id,
+            thread_id,
             action,
             expense_id,
             json.dumps(payload, ensure_ascii=False),
@@ -511,6 +515,112 @@ def confirm_pending_action(action_id, user_id, today):
         raise
     finally:
         conn.close()
+
+
+# Chat threads and messages (Step 13). Every query is scoped to the owner:
+# threads by user_id, messages through a join on chat_threads.
+def create_chat_thread(user_id, title):
+    """Insert a chat thread for user_id and return its id."""
+    _, thread_id = _write(
+        "INSERT INTO chat_threads (user_id, title) VALUES (?, ?)",
+        (user_id, title),
+    )
+    return thread_id
+
+
+def get_chat_threads(user_id, limit=50):
+    """The user's threads (id, title, updated_at), most recently updated first."""
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT id, title, updated_at FROM chat_threads "
+            "WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def get_chat_thread(thread_id, user_id):
+    """The thread owned by user_id, or None."""
+    return _read_one(
+        "SELECT id, title, created_at, updated_at FROM chat_threads "
+        "WHERE id = ? AND user_id = ?",
+        (thread_id, user_id),
+    )
+
+
+def get_chat_messages(thread_id, user_id, limit=None):
+    """(role, content, created_at) rows of the user's thread, oldest first.
+
+    With limit, only the last `limit` messages (still oldest first). A thread
+    that is missing or owned by someone else gives [].
+    """
+    base = (
+        "SELECT m.id, m.role, m.content, m.created_at FROM chat_messages m "
+        "JOIN chat_threads t ON t.id = m.thread_id "
+        "WHERE m.thread_id = ? AND t.user_id = ?"
+    )
+    conn = get_db()
+    try:
+        if limit is None:
+            return conn.execute(
+                base + " ORDER BY m.id", (thread_id, user_id)
+            ).fetchall()
+        return conn.execute(
+            "SELECT role, content, created_at FROM ("
+            + base + " ORDER BY m.id DESC LIMIT ?) ORDER BY id",
+            (thread_id, user_id, limit),
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def add_chat_exchange(thread_id, user_id, user_text, reply):
+    """Save one user message and its reply in the user's thread.
+
+    One transaction: the ownership check (bumping updated_at) and both inserts
+    succeed together. Returns False and writes nothing if the thread is not
+    the user's.
+    """
+    conn = get_db()
+    conn.isolation_level = None  # manage the transaction by hand
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        owned = conn.execute(
+            "UPDATE chat_threads SET updated_at = datetime('now') "
+            "WHERE id = ? AND user_id = ?",
+            (thread_id, user_id),
+        ).rowcount
+        if not owned:
+            conn.execute("ROLLBACK")
+            return False
+        conn.executemany(
+            "INSERT INTO chat_messages (thread_id, role, content) "
+            "VALUES (?, ?, ?)",
+            [(thread_id, "user", user_text), (thread_id, "assistant", reply)],
+        )
+        conn.execute("COMMIT")
+        return True
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
+def delete_chat_thread(thread_id, user_id):
+    """Delete the user's thread; returns rowcount.
+
+    Its messages and pending actions go by ON DELETE CASCADE. Expenses and
+    audit_log rows are never touched.
+    """
+    rowcount, _ = _write(
+        "DELETE FROM chat_threads WHERE id = ? AND user_id = ?",
+        (thread_id, user_id),
+    )
+    return rowcount
 
 
 # Profile: expense scope (user + optional inclusive date bounds)

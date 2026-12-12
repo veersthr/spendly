@@ -860,7 +860,7 @@ def spy(monkeypatch):
     """Replace chatbot.answer with a recorder returning a fixed reply."""
     calls = []
 
-    def fake_answer(message, user_id, today=None):
+    def fake_answer(message, user_id, today=None, history=None, thread_id=None):
         calls.append({"message": message, "user_id": user_id})
         return {"reply": "spy reply ₹1.00", "action_id": None}
 
@@ -1075,7 +1075,17 @@ class TestChatMessageSuccess:
         login(client)
         response = post_message(client, {"message": "How much did I spend?"})
         assert response.status_code == 200
-        assert response.get_json() == {"reply": "spy reply ₹1.00", "action": None}
+        data = response.get_json()
+        # Step 13 adds the thread keys to the reply.
+        assert set(data) == {
+            "reply",
+            "action",
+            "thread_id",
+            "thread_url",
+            "thread_title",
+            "thread_delete_url",
+        }
+        assert data["reply"] == "spy reply ₹1.00" and data["action"] is None
 
     def test_answer_receives_session_user_id(self, client, available, spy):
         login(client)
@@ -1106,7 +1116,7 @@ class TestChatMessageSuccess:
         monkeypatch.setattr(
             chatbot,
             "answer",
-            lambda message, user_id, today=None: {
+            lambda message, user_id, today=None, history=None, thread_id=None: {
                 "reply": "<script>x</script>",
                 "action_id": None,
             },
@@ -1114,13 +1124,14 @@ class TestChatMessageSuccess:
         login(client)
         response = post_message(client, {"message": "hello"})
         assert response.mimetype == "application/json"
-        assert response.get_json() == {"reply": "<script>x</script>", "action": None}
+        data = response.get_json()
+        assert data["reply"] == "<script>x</script>" and data["action"] is None
 
 
 class TestChatMessageFailure:
     @pytest.fixture
     def failing(self, monkeypatch):
-        def fail(message, user_id, today=None):
+        def fail(message, user_id, today=None, history=None, thread_id=None):
             raise RuntimeError("secret-trace")
 
         monkeypatch.setattr(chatbot, "answer", fail)
@@ -1177,21 +1188,24 @@ class TestReadOnly:
         assert response.status_code == 200
         assert snapshot() == before
 
-    def test_chat_does_not_write_chat_tables(self, client, available, monkeypatch):
+    def test_question_writes_only_the_saved_chat(self, client, available, monkeypatch):
+        # Step 13 saves the chat (one thread, two messages); a question still
+        # never prepares or confirms a change.
         model = fake_model(AIMessage(content="ok"))
         monkeypatch.setattr(chat_graph, "_make_model", lambda: model)
         login(client)
         post_message(client, {"message": "hello"})
         conn = db.get_db()
         try:
-            for table in (
-                "chat_threads",
-                "chat_messages",
-                "pending_actions",
-                "audit_log",
-            ):
+            expected = {
+                "chat_threads": 1,
+                "chat_messages": 2,
+                "pending_actions": 0,
+                "audit_log": 0,
+            }
+            for table, want in expected.items():
                 count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-                assert count == 0, f"a question must not write to {table}"
+                assert count == want, f"{table}: {count} rows, expected {want}"
         finally:
             conn.close()
 
