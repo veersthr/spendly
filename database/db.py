@@ -27,8 +27,7 @@ def init_db():
     """Create all tables if they do not already exist."""
     conn = get_db()
     try:
-        conn.execute(
-            """
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 id            INTEGER PRIMARY KEY AUTOINCREMENT,
                 name          TEXT NOT NULL,
@@ -36,10 +35,8 @@ def init_db():
                 password_hash TEXT NOT NULL,
                 created_at    TEXT DEFAULT (datetime('now'))
             )
-            """
-        )
-        conn.execute(
-            """
+            """)
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS expenses (
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id     INTEGER NOT NULL,
@@ -48,10 +45,81 @@ def init_db():
                 date        TEXT NOT NULL,
                 description TEXT,
                 created_at  TEXT DEFAULT (datetime('now')),
+                deleted_at  TEXT,
                 FOREIGN KEY (user_id) REFERENCES users(id)
             )
-            """
+            """)
+        # Databases created before soft delete have no deleted_at column, and
+        # CREATE TABLE IF NOT EXISTS does not add it, so migrate them here.
+        expense_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(expenses)")
+        }
+        if "deleted_at" not in expense_columns:
+            conn.execute("ALTER TABLE expenses ADD COLUMN deleted_at TEXT")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_expenses_user_date "
+            "ON expenses (user_id, date)"
         )
+
+        # Chatbot tables. Rows that belong to a user are removed with the user.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS chat_threads (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id    INTEGER NOT NULL
+                           REFERENCES users(id) ON DELETE CASCADE,
+                title      TEXT NOT NULL,
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now'))
+            )
+            """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                thread_id  INTEGER NOT NULL
+                           REFERENCES chat_threads(id) ON DELETE CASCADE,
+                role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+                content    TEXT NOT NULL,
+                created_at TEXT DEFAULT (datetime('now'))
+            )
+            """)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chat_messages_thread "
+            "ON chat_messages (thread_id, id)"
+        )
+        # A change the Expense agent prepared, waiting for Confirm or Cancel.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS pending_actions (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id    INTEGER NOT NULL
+                           REFERENCES users(id) ON DELETE CASCADE,
+                thread_id  INTEGER
+                           REFERENCES chat_threads(id) ON DELETE CASCADE,
+                action     TEXT NOT NULL
+                           CHECK (action IN ('add', 'edit', 'delete', 'restore')),
+                expense_id INTEGER REFERENCES expenses(id),
+                payload    TEXT NOT NULL,
+                status     TEXT NOT NULL DEFAULT 'pending'
+                           CHECK (status IN
+                                  ('pending', 'confirmed', 'cancelled', 'expired')),
+                created_at TEXT DEFAULT (datetime('now')),
+                expires_at TEXT NOT NULL
+            )
+            """)
+        # One row for every confirmed change.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id    INTEGER NOT NULL
+                           REFERENCES users(id) ON DELETE CASCADE,
+                expense_id INTEGER REFERENCES expenses(id),
+                action     TEXT NOT NULL
+                           CHECK (action IN ('add', 'edit', 'delete', 'restore')),
+                source     TEXT NOT NULL CHECK (source IN ('form', 'chat')),
+                old_values TEXT,
+                new_values TEXT,
+                created_at TEXT DEFAULT (datetime('now'))
+            )
+            """)
         conn.commit()
     finally:
         conn.close()
@@ -119,30 +187,33 @@ def create_expense(user_id, amount, category, date, description=None):
 
 # Edit expense
 def get_expense_by_id(expense_id, user_id):
-    """Row (id, amount, category, date, description) owned by user_id, or None."""
+    """Active row (id, amount, category, date, description) owned by user_id.
+
+    Returns None if missing, owned by another user or deleted.
+    """
     conn = get_db()
     try:
         return conn.execute(
             "SELECT id, amount, category, date, description FROM expenses "
-            "WHERE id = ? AND user_id = ?",
+            "WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
             (expense_id, user_id),
         ).fetchone()
     finally:
         conn.close()
 
 
-def update_expense(expense_id, user_id, amount, category, date,
-                   description=None):
+def update_expense(expense_id, user_id, amount, category, date, description=None):
     """Update one expense owned by user_id.
 
     Returns the number of rows changed: 1 if updated, 0 if the expense does
-    not exist or belongs to another user. user_id and created_at never change.
+    not exist, belongs to another user or is deleted. user_id and created_at
+    never change.
     """
     conn = get_db()
     try:
         cursor = conn.execute(
             "UPDATE expenses SET amount = ?, category = ?, date = ?, "
-            "description = ? WHERE id = ? AND user_id = ?",
+            "description = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
             (amount, category, date, description, expense_id, user_id),
         )
         conn.commit()
@@ -153,14 +224,17 @@ def update_expense(expense_id, user_id, amount, category, date,
 
 # Delete expense
 def delete_expense(expense_id, user_id):
-    """Hard-delete one expense owned by user_id.
+    """Soft-delete one expense owned by user_id by setting deleted_at.
 
-    Returns rows deleted: 1 if deleted, 0 if missing or owned by another user.
+    The row stays in the table, hidden from every read, so it can be restored
+    later. Returns rows changed: 1 if deleted, 0 if missing, owned by another
+    user or already deleted.
     """
     conn = get_db()
     try:
         cursor = conn.execute(
-            "DELETE FROM expenses WHERE id = ? AND user_id = ?",
+            "UPDATE expenses SET deleted_at = datetime('now') "
+            "WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
             (expense_id, user_id),
         )
         conn.commit()
@@ -170,10 +244,12 @@ def delete_expense(expense_id, user_id):
 
 
 # Profile: expense scope (user + optional inclusive date bounds)
-# A fixed SQL fragment: the user filter and the date bounds always travel
-# together, and every value is bound through a `?` placeholder.
+# A fixed SQL fragment: the user filter, the soft-delete filter and the date
+# bounds always travel together, and every value is bound through a `?`
+# placeholder.
 _EXPENSE_SCOPE = (
-    "user_id = ? AND (? IS NULL OR date >= ?) AND (? IS NULL OR date <= ?)"
+    "user_id = ? AND deleted_at IS NULL "
+    "AND (? IS NULL OR date >= ?) AND (? IS NULL OR date <= ?)"
 )
 
 

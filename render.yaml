@@ -16,3 +16,15 @@ services:
         value: 3.12.7
       - key: SPENDLY_SECRET_KEY
         generateValue: true
+      # Chatbot keys: set in the Render dashboard, never committed.
+      - key: GROQ_API_KEY
+        sync: false
+      - key: LANGSMITH_API_KEY
+        sync: false
+      - key: LANGSMITH_TRACING
+        value: "false"
+      # Keep message contents out of LangSmith traces in production.
+      - key: LANGSMITH_HIDE_INPUTS
+        value: "true"
+      - key: LANGSMITH_HIDE_OUTPUTS
+        value: "true"
