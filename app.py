@@ -1,14 +1,24 @@
 import os
-import re
 import sqlite3
 from datetime import date, datetime, timedelta
 
+from dotenv import load_dotenv
 from flask import (
-    Flask, abort, redirect, render_template, request, session, url_for,
+    Flask,
+    abort,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
 )
 from werkzeug.security import check_password_hash
 
-from database.db import (
+# Load a local .env before importing database.db, which reads SPENDLY_DB_PATH
+# at import time. A missing file is fine, and real env vars are never overridden.
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+
+from database.db import (  # noqa: E402
     create_expense,
     create_user,
     delete_expense as db_delete_expense,
@@ -22,6 +32,11 @@ from database.db import (
     init_db,
     seed_db,
     update_expense,
+)
+from validation import (  # noqa: E402
+    EXPENSE_CATEGORIES,
+    _parse_iso,
+    validate_expense_form,
 )
 
 app = Flask(__name__)
@@ -37,6 +52,7 @@ with app.app_context():
 # ------------------------------------------------------------------ #
 # Helpers                                                             #
 # ------------------------------------------------------------------ #
+
 
 def current_user():
     """The logged-in user's row, or None.
@@ -56,6 +72,7 @@ def current_user():
 # ------------------------------------------------------------------ #
 # Routes                                                              #
 # ------------------------------------------------------------------ #
+
 
 @app.route("/")
 def landing():
@@ -90,9 +107,7 @@ def register():
             error = "An account with this email already exists."
 
     if error:
-        return render_template(
-            "register.html", error=error, name=name, email=email
-        )
+        return render_template("register.html", error=error, name=name, email=email)
     return redirect(url_for("login"))
 
 
@@ -148,7 +163,8 @@ def build_user(row):
     created_at = row["created_at"]
     member_since = (
         datetime.strptime(created_at[:10], "%Y-%m-%d").strftime("%b %Y")
-        if created_at else ""
+        if created_at
+        else ""
     )
     return {
         "name": row["name"],
@@ -160,14 +176,6 @@ def build_user(row):
 
 # Profile: date filter
 DATE_RANGE_ERROR = "Please enter a valid date range."
-
-
-def _parse_iso(value):
-    """Return a date for 'YYYY-MM-DD', None if blank; raise ValueError if invalid."""
-    value = (value or "").strip()
-    if not value:
-        return None
-    return datetime.strptime(value, "%Y-%m-%d").date()
 
 
 def parse_date_range(args):
@@ -197,12 +205,21 @@ def build_presets(today):
     first_prev = last_prev.replace(day=1)
     first_two_back = (first_prev - timedelta(days=1)).replace(day=1)
     return [
-        {"label": "This month", "start": first_this.isoformat(),
-         "end": today.isoformat()},
-        {"label": "Last month", "start": first_prev.isoformat(),
-         "end": last_prev.isoformat()},
-        {"label": "Last 3 months", "start": first_two_back.isoformat(),
-         "end": today.isoformat()},
+        {
+            "label": "This month",
+            "start": first_this.isoformat(),
+            "end": today.isoformat(),
+        },
+        {
+            "label": "Last month",
+            "start": first_prev.isoformat(),
+            "end": last_prev.isoformat(),
+        },
+        {
+            "label": "Last 3 months",
+            "start": first_two_back.isoformat(),
+            "end": today.isoformat(),
+        },
         {"label": "All time", "start": None, "end": None},
     ]
 
@@ -261,7 +278,8 @@ def build_categories(user_id, start_date=None, end_date=None):
             "total": float(r["total"]),
             "percent": (
                 int(round(r["total"] * 100 / r["grand_total"]))
-                if r["grand_total"] else 0
+                if r["grand_total"]
+                else 0
             ),
         }
         for r in get_category_totals(user_id, start_date, end_date)
@@ -291,69 +309,6 @@ def profile():
 
 
 # Add expense
-EXPENSE_CATEGORIES = [
-    "Food", "Transport", "Bills", "Health",
-    "Entertainment", "Shopping", "Other",
-]
-MAX_AMOUNT = 10_000_000
-MAX_DESCRIPTION = 200
-AMOUNT_ERROR = "Please enter an amount greater than ₹0."
-CATEGORY_ERROR = "Please choose a category."
-DATE_ERROR = "Please enter a valid date (not in the future)."
-DESCRIPTION_ERROR = "Description must be 200 characters or fewer."
-
-
-# Plain ASCII digits with at most 2 decimals ("499", "499.9", "499.99", ".5").
-# Rejects what float() would otherwise accept: signs, exponents ("1e3"),
-# "nan"/"inf", underscores ("1_0") and non-ASCII digits.
-_AMOUNT_PATTERN = re.compile(r"(?:[0-9]+(?:\.[0-9]{0,2})?|\.[0-9]{1,2})")
-
-
-def _parse_amount(raw):
-    """Return a positive float with at most 2 decimals, or None if invalid."""
-    text = (raw or "").strip()
-    if not _AMOUNT_PATTERN.fullmatch(text):
-        return None
-    amount = float(text)
-    if amount <= 0 or amount > MAX_AMOUNT:
-        return None
-    return amount
-
-
-def validate_expense_form(form, today):
-    """(values, error) for the add-expense form.
-
-    On error, values holds the stripped submitted strings for re-filling the
-    form. On success, values is {"amount": float, "category", "date": ISO,
-    "description": str | None} and error is None.
-    """
-    raw = {
-        key: (form.get(key) or "").strip()
-        for key in ("amount", "category", "date", "description")
-    }
-
-    amount = _parse_amount(raw["amount"])
-    if amount is None:
-        return raw, AMOUNT_ERROR
-    if raw["category"] not in EXPENSE_CATEGORIES:
-        return raw, CATEGORY_ERROR
-    try:
-        spent_on = _parse_iso(raw["date"])
-    except ValueError:
-        spent_on = None
-    if spent_on is None or spent_on > today:
-        return raw, DATE_ERROR
-    if len(raw["description"]) > MAX_DESCRIPTION:
-        return raw, DESCRIPTION_ERROR
-
-    return {
-        "amount": amount,
-        "category": raw["category"],
-        "date": spent_on.isoformat(),
-        "description": raw["description"] or None,
-    }, None
-
-
 @app.route("/expenses/add", methods=["GET", "POST"])
 def add_expense():
     user = current_user()
@@ -369,8 +324,11 @@ def add_expense():
         if error is None:
             try:
                 create_expense(
-                    user_id, values["amount"], values["category"],
-                    values["date"], values["description"],
+                    user_id,
+                    values["amount"],
+                    values["category"],
+                    values["date"],
+                    values["description"],
                 )
             except sqlite3.IntegrityError:
                 # The user was deleted between the check above and the insert.
@@ -416,8 +374,12 @@ def edit_expense(id):
         values, error = validate_expense_form(request.form, today)
         if error is None:
             updated = update_expense(
-                id, user_id, values["amount"], values["category"],
-                values["date"], values["description"],
+                id,
+                user_id,
+                values["amount"],
+                values["category"],
+                values["date"],
+                values["description"],
             )
             if not updated:
                 abort(404)  # deleted between the lookup and the update
@@ -462,14 +424,13 @@ def delete_expense(id):
             abort(404)  # deleted between the lookup and the delete
         return redirect(url_for("profile"))
 
-    return render_template(
-        "delete_expense.html", expense=expense_to_summary(expense)
-    )
+    return render_template("delete_expense.html", expense=expense_to_summary(expense))
 
 
 # ------------------------------------------------------------------ #
 # Placeholder routes — students will implement these                  #
 # ------------------------------------------------------------------ #
+
 
 @app.route("/analytics")
 def analytics():

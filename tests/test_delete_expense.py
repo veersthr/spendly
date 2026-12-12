@@ -62,8 +62,21 @@ def fetch(expense_id):
     return query_one("SELECT * FROM expenses WHERE id = ?", (expense_id,))
 
 
+def is_active(expense_id):
+    """The row exists and is not soft-deleted."""
+    row = fetch(expense_id)
+    return row is not None and row["deleted_at"] is None
+
+
+def is_deleted(expense_id):
+    """The row is still stored but soft-deleted (deleted_at set)."""
+    row = fetch(expense_id)
+    return row is not None and row["deleted_at"] is not None
+
+
 def expense_count():
-    return query_one("SELECT COUNT(*) FROM expenses")[0]
+    """Active (not soft-deleted) expenses across all users."""
+    return query_one("SELECT COUNT(*) FROM expenses WHERE deleted_at IS NULL")[0]
 
 
 def delete_url(expense_id):
@@ -111,7 +124,7 @@ class TestAuthGuard:
         response = client.post(delete_url(eid))
         assert response.status_code == 302
         assert response.headers["Location"].endswith("/login")
-        assert fetch(eid) is not None
+        assert is_active(eid)
         assert expense_count() == before
 
     def test_deleted_session_user_post_deletes_nothing(self, client, new_user):
@@ -128,7 +141,7 @@ class TestAuthGuard:
         response = client.post(delete_url(eid))
         assert response.status_code == 302
         assert response.headers["Location"].endswith("/login")
-        assert fetch(eid) is not None
+        assert is_active(eid)
         assert expense_count() == before
         with client.session_transaction() as sess:
             assert "user_id" not in sess
@@ -217,7 +230,7 @@ class TestConfirmPage:
         eid = groceries_id()
         before = expense_count()
         client.get(delete_url(eid))
-        assert fetch(eid) is not None
+        assert is_active(eid)
         assert expense_count() == before
         assert "Weekly groceries" in profile_html(client)
 
@@ -237,7 +250,7 @@ class TestSuccessfulDelete:
         response = client.post(delete_url(eid))
         assert response.status_code == 302
         assert response.headers["Location"].endswith("/profile")
-        assert fetch(eid) is None
+        assert is_deleted(eid)
 
         html = profile_html(client)
         assert "Weekly groceries" not in html
@@ -299,8 +312,8 @@ class TestOwnership:
             delete_url(eid), data={"id": other_eid, "user_id": other_id}
         )
         assert response.status_code == 302
-        assert fetch(eid) is None
-        assert fetch(other_eid) is not None
+        assert is_deleted(eid)
+        assert is_active(other_eid)
         assert expense_count() == before - 1
 
 
@@ -317,7 +330,9 @@ class TestIntegrity:
 
         client.post(delete_url(eid))
         after = all_rows()
-        del before[eid]
+        assert before[eid]["deleted_at"] is None
+        assert after[eid]["deleted_at"] is not None
+        del before[eid], after[eid]
         assert after == before
 
     def test_race_with_concurrent_delete_is_404(self, client, monkeypatch):
@@ -334,7 +349,7 @@ class TestDbHelpers:
         other_id = db.create_user("Other Person", "other@example.com", "pw123456")
         eid = groceries_id()
         assert db.delete_expense(eid, other_id) == 0
-        assert fetch(eid) is not None
+        assert is_active(eid)
 
     def test_missing_id_returns_zero(self, app):
         assert db.delete_expense(99999, demo_id()) == 0
@@ -342,7 +357,7 @@ class TestDbHelpers:
     def test_deletes_once(self, app):
         eid = groceries_id()
         assert db.delete_expense(eid, demo_id()) == 1
-        assert fetch(eid) is None
+        assert is_deleted(eid)
         assert db.delete_expense(eid, demo_id()) == 0
 
 

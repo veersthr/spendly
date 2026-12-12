@@ -12,6 +12,9 @@ Spendly is a lightweight personal expense tracker built with Flask and SQLite.
 ```
 spendly/
 ├── app.py              # All routes — single file, no blueprints
+├── validation.py       # Shared expense validation rules (forms + chatbot):
+│                       #   validate_expense_form(), EXPENSE_CATEGORIES —
+│                       #   pure functions, no Flask, no DB
 ├── database/
 │   └── db.py           # SQLite helpers: get_db(), init_db(), seed_db(),
 │                       #   get_user_by_email(), create_user(),
@@ -21,6 +24,7 @@ spendly/
 │                       #   get_user_expenses(),
 │                       #   get_expense_summary(), get_category_totals()
 │                       #   (last three take optional start_date/end_date)
+├── docs/               # chatbot_reference.md (chatbot roadmap), PROJECT_DIAGRAM.md
 ├── templates/
 │   ├── base.html       # Shared layout — all templates must extend this
 │   └── *.html          # One template per page
@@ -32,6 +36,7 @@ spendly/
 │   │   └── profile.css     # Profile-page-only styles
 │   └── js/
 │       └── main.js         # Vanilla JS only
+├── .env.example        # Every environment variable, no real values
 ├── tests/
 │   ├── conftest.py     # `app` fixture — points DB_PATH at a temp database
 │   └── test_*.py       # One test file per feature
@@ -61,7 +66,7 @@ spendly/
 - **Flask only** — no FastAPI, no Django, no other web frameworks
 - **SQLite only** — no PostgreSQL, no SQLAlchemy ORM, no external DB
 - **Vanilla JS only** — no React, no jQuery, no npm packages
-- **No new pip packages** — work within `requirements.txt` as-is unless explicitly told otherwise
+- **No new pip packages** — work within `requirements.txt` as-is unless explicitly told otherwise. Approved for the chatbot (Step 10): `langgraph`, `langchain-groq`, `langsmith`, `python-dotenv`. Hugging Face / embedding packages are approved only for Step 15, for local development only
 - Python 3.10+ assumed — f-strings and `match` statements are fine
 
 ---
@@ -120,7 +125,7 @@ pytest -s
 | `GET /expenses/<id>/edit` | Implemented (Step 8) — renders `edit_expense.html` pre-filled with the stored expense; 404 if the id is missing or belongs to another user; same logged-out / deleted-user redirects as `/expenses/add` |
 | `POST /expenses/<id>/edit` | Implemented (Step 8) — ownership checked first (404), then `validate_expense_form()`; updates via `update_expense()` and redirects to `/profile`; invalid input re-renders with an inline error and the submitted values |
 | `GET /expenses/<id>/delete` | Implemented (Step 9) — renders the `delete_expense.html` confirmation page; never deletes; 404 if the id is missing or belongs to another user; same logged-out / deleted-user redirects as `/expenses/add` |
-| `POST /expenses/<id>/delete` | Implemented (Step 9) — ownership checked first (404), then hard-deletes via `delete_expense()` (rowcount 0 → 404) and redirects to `/profile`; the request body is ignored |
+| `POST /expenses/<id>/delete` | Implemented (Step 9) — ownership checked first (404), then soft-deletes via `delete_expense()`, which sets `deleted_at` (rowcount 0 → 404) and redirects to `/profile`; the request body is ignored |
 
 **Do not implement a stub route unless the active task explicitly targets that step.**
 
@@ -133,7 +138,10 @@ pytest -s
 - **Never put DB logic in route functions** — it belongs in `database/db.py`
 - **Never install new packages** mid-feature without flagging it — keep `requirements.txt` in sync
 - **Never use JS frameworks** — the frontend is intentionally vanilla
-- **`database/db.py` helpers that exist:** `get_db()`, `init_db()`, `seed_db()`, `get_user_by_email()`, `create_user()`, `get_user_by_id()`, `create_expense()`, `get_expense_by_id()`, `update_expense()`, `delete_expense()` (all three filter on `id = ? AND user_id = ?`; the last two return the rowcount), `get_user_expenses()`, `get_expense_summary()`, `get_category_totals()` (the last three accept optional `start_date=None, end_date=None` ISO bounds, inclusive; every expense query filters on `user_id = ?` via `_EXPENSE_SCOPE`) — do not assume any others exist until the step that implements them
+- **`database/db.py` helpers that exist:** `get_db()`, `init_db()`, `seed_db()`, `get_user_by_email()`, `create_user()`, `get_user_by_id()`, `create_expense()`, `get_expense_by_id()`, `update_expense()`, `delete_expense()` (all three filter on `id = ? AND user_id = ? AND deleted_at IS NULL`; the last two return the rowcount; `delete_expense()` is a soft delete that sets `deleted_at`, it never removes the row), `get_user_expenses()`, `get_expense_summary()`, `get_category_totals()` (the last three accept optional `start_date=None, end_date=None` ISO bounds, inclusive; every expense query filters on `user_id = ?` and `deleted_at IS NULL` via `_EXPENSE_SCOPE`) — do not assume any others exist until the step that implements them
+- **Soft delete:** `expenses.deleted_at` is NULL for active rows. Every expense read and write must filter `deleted_at IS NULL`; never `DELETE FROM expenses`
+- **Chatbot tables (Step 10, no helpers yet):** `chat_threads`, `chat_messages` (`role` is `user`/`assistant`), `pending_actions` (prepared changes waiting for Confirm; `status` is `pending`/`confirmed`/`cancelled`/`expired`) and `audit_log` (one row per confirmed change; `source` is `form`/`chat`). Their `user_id` foreign keys use `ON DELETE CASCADE`. `init_db()` creates them and migrates older databases (adds `deleted_at`, `idx_expenses_user_date`)
+- **Environment variables:** `SPENDLY_SECRET_KEY`, `SPENDLY_DB_PATH`, `GROQ_API_KEY`, `LANGSMITH_API_KEY`, `LANGSMITH_TRACING`, `LANGSMITH_PROJECT` (see `.env.example`). `app.py` loads a local `.env` with `load_dotenv()` before importing `database.db`. Never commit `.env` or keys
 - **FK enforcement is manual** — SQLite foreign keys are off by default; `get_db()` must run `PRAGMA foreign_keys = ON` on every connection
 - **Auth state lives in the Flask session:** `session["user_id"]` and `session["user_name"]` are set on login and cleared on logout. The secret key comes from `SPENDLY_SECRET_KEY` (dev fallback in `app.py`)
 - The app runs on **port 5001**, not the Flask default 5000 — don't change this 
