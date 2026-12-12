@@ -64,5 +64,5 @@ def no_real_router(monkeypatch):
     """Tests never build the Groq-backed router (even with GROQ_API_KEY set)."""
     import chatbot.graph as chat_graph
 
-    monkeypatch.setattr(chat_graph, "_make_router", lambda: (lambda text: "rag"))
+    monkeypatch.setattr(chat_graph, "_make_router", lambda: (lambda messages: "rag"))
     monkeypatch.setattr(chat_graph, "_graph", None)

@@ -24,3 +24,16 @@ def config_context(config):
     except ValueError:
         today = None
     return user_id, today or dt.date.today()
+
+
+def config_thread_id(config):
+    """The chat thread id from a graph or tool config, or None.
+
+    Never raises: a message outside a thread is fine. The user check stays in
+    config_context().
+    """
+    configurable = (config or {}).get("configurable") or {}
+    thread_id = configurable.get("thread_id")
+    if isinstance(thread_id, int) and not isinstance(thread_id, bool):
+        return thread_id
+    return None

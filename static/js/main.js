@@ -167,6 +167,132 @@ if (chatForm) {
         chatSend.disabled = busy;
     }
 
+    // Saved chats (Step 13): the open thread's id lives on the form.
+    const threadList = document.querySelector("[data-thread-list]");
+    const deleteFailed = "Couldn't delete the chat. Please try again.";
+
+    function currentThreadId() {
+        const id = parseInt(chatForm.dataset.threadId, 10);
+        return Number.isNaN(id) ? null : id;
+    }
+
+    function findThreadItem(id) {
+        if (!threadList) {
+            return null;
+        }
+        return threadList.querySelector(
+            '[data-thread-item][data-thread-id="' + String(id) + '"]'
+        );
+    }
+
+    // A sidebar entry for a new thread, built with textContent only.
+    function buildThreadItem(data) {
+        const item = document.createElement("li");
+        item.className = "chat-thread";
+        item.setAttribute("data-thread-item", "");
+        item.dataset.threadId = String(data.thread_id);
+
+        const link = document.createElement("a");
+        link.className = "chat-thread-link";
+        link.href = data.thread_url;
+        link.setAttribute("aria-current", "page");
+        addText(link, "span", "chat-thread-title", data.thread_title);
+        addText(link, "span", "chat-thread-date", "Today");
+        item.appendChild(link);
+
+        const remove = addText(item, "button", "chat-thread-delete", "Delete");
+        remove.type = "button";
+        remove.dataset.deleteUrl = data.thread_delete_url;
+        remove.setAttribute("aria-label", "Delete chat: " + data.thread_title);
+        return item;
+    }
+
+    function showThreadsEmpty() {
+        if (!threadList || threadList.children.length) {
+            return;
+        }
+        const empty = document.createElement("p");
+        empty.className = "chat-threads-empty";
+        empty.setAttribute("data-thread-empty", "");
+        empty.textContent = "No saved chats yet.";
+        threadList.after(empty);
+    }
+
+    // After a reply: remember a new thread, or move the open one to the top.
+    function noteThread(data) {
+        if (!threadList || !data.thread_id) {
+            return;
+        }
+        if (currentThreadId() === null) {
+            chatForm.dataset.threadId = String(data.thread_id);
+            if (data.thread_url) {
+                window.history.replaceState(null, "", data.thread_url);
+            }
+            const examples = document.querySelector("[data-example-list]");
+            if (examples) {
+                examples.remove();
+            }
+            const empty = document.querySelector("[data-thread-empty]");
+            if (empty) {
+                empty.remove();
+            }
+            threadList.prepend(buildThreadItem(data));
+            return;
+        }
+        const item = findThreadItem(data.thread_id);
+        if (item) {
+            threadList.prepend(item);
+        }
+    }
+
+    function deleteThread(button) {
+        const item = button.closest("[data-thread-item]");
+        const old = item.querySelector(".chat-thread-error");
+        if (old) {
+            old.remove();
+        }
+        button.disabled = true;
+        fetch(button.dataset.deleteUrl, { method: "POST", headers: chatHeaders(false) })
+            .then(function (response) {
+                return response.json().catch(function () {
+                    return {};
+                }).then(function (data) {
+                    if (!response.ok) {
+                        const known = response.status === 401 || response.status === 403;
+                        const failure = new Error("delete failed");
+                        failure.userMessage = known ? chatErrors[response.status] : deleteFailed;
+                        throw failure;
+                    }
+                    const isOpen = item.dataset.threadId === String(currentThreadId());
+                    if (isOpen) {
+                        window.location.assign(data.chat_url);
+                        return;
+                    }
+                    item.remove();
+                    showThreadsEmpty();
+                });
+            })
+            .catch(function (error) {
+                button.disabled = false;
+                const text = (error && error.userMessage) || deleteFailed;
+                addText(item, "p", "chat-thread-error", text);
+            });
+    }
+
+    if (threadList) {
+        threadList.addEventListener("click", function (event) {
+            const button = event.target.closest(".chat-thread-delete");
+            if (button && !button.disabled) {
+                deleteThread(button);
+            }
+        });
+    }
+
+    // A reopened thread starts scrolled to its latest message.
+    if (chatList.children.length) {
+        chatList.scrollTop = chatList.scrollHeight;
+    }
+
     chatForm.addEventListener("submit", function (event) {
         event.preventDefault();
         const message = chatInput.value.trim();
@@ -188,7 +314,7 @@ if (chatForm) {
         fetch(chatUrl, {
             method: "POST",
             headers: chatHeaders(true),
-            body: JSON.stringify({ message: message })
+            body: JSON.stringify({ message: message, thread_id: currentThreadId() })
         })
             .then(function (response) {
                 if (!response.ok) {
@@ -198,6 +324,7 @@ if (chatForm) {
                 return response.json().then(function (data) {
                     pending.classList.remove("chat-bubble--pending");
                     pending.textContent = data.reply;
+                    noteThread(data);
                     if (data.action) {
                         renderActionCard(data.action);
                     }

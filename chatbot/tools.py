@@ -20,7 +20,7 @@ from typing import Optional, Union
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
-from chatbot.context import config_context
+from chatbot.context import config_context, config_thread_id
 from chatbot.periods import (
     EXPENSE_FIELDS,
     describe_range,
@@ -297,7 +297,8 @@ def prepare_add(
     if error:
         return f"Error: {error}", None
     action_id = create_pending_action(
-        user_id, "add", None, {"new": new, "old": None}
+        user_id, "add", None, {"new": new, "old": None},
+        thread_id=config_thread_id(config),
     )
     return f"Please confirm: add {_summary(new)}.{_CONFIRM_HINT}", action_id
 
@@ -335,7 +336,8 @@ def prepare_edit(
     if new == old:
         return "Error: That would not change anything.", None
     action_id = create_pending_action(
-        user_id, "edit", row["id"], {"new": new, "old": old}
+        user_id, "edit", row["id"], {"new": new, "old": old},
+        thread_id=config_thread_id(config),
     )
     return (
         f"Please confirm: edit #{row['id']} — {_describe_changes(old, new)}."
@@ -354,7 +356,8 @@ def prepare_delete(expense_id: int, config: RunnableConfig = None):
         return _not_found(expense_id)
     old = expense_values(row)
     action_id = create_pending_action(
-        user_id, "delete", row["id"], {"new": None, "old": old}
+        user_id, "delete", row["id"], {"new": None, "old": old},
+        thread_id=config_thread_id(config),
     )
     return (
         f"Please confirm: delete #{row['id']} — {_summary(old)}.{_CONFIRM_HINT}",
@@ -376,7 +379,8 @@ def prepare_restore(expense_id: int, config: RunnableConfig = None):
     if error:
         return f"Error: {error}", None
     action_id = create_pending_action(
-        user_id, "restore", row["id"], {"new": old, "old": old}
+        user_id, "restore", row["id"], {"new": old, "old": old},
+        thread_id=config_thread_id(config),
     )
     return (
         f"Please confirm: restore #{row['id']} — {_summary(old)}.{_CONFIRM_HINT}",
@@ -388,5 +392,9 @@ def prepare_restore(expense_id: int, config: RunnableConfig = None):
 TOOLS = [get_period_total, list_expenses]
 # Tools that create a pending action (their artifact is its id).
 PREPARE_TOOLS = [prepare_add, prepare_edit, prepare_delete, prepare_restore]
-EXPENSE_TOOLS = [list_expenses, find_deleted_expenses, *PREPARE_TOOLS]
+# The Expense agent also gets the read-only total, so a mixed message
+# (a question plus a change) is answered in one reply (Step 13).
+EXPENSE_TOOLS = [
+    get_period_total, list_expenses, find_deleted_expenses, *PREPARE_TOOLS
+]
 ACTION_TOOL_NAMES = {t.name for t in PREPARE_TOOLS}
