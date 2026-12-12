@@ -1,11 +1,12 @@
 import os
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 from dotenv import load_dotenv
 from flask import (
     Flask,
     abort,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -35,14 +36,27 @@ from database.db import (  # noqa: E402
 )
 from validation import (  # noqa: E402
     EXPENSE_CATEGORIES,
-    _parse_iso,
+    parse_iso,
     validate_expense_form,
 )
 
+# Call chatbot.answer / chatbot.is_available through the module so tests can
+# monkeypatch them.
+import chatbot  # noqa: E402
+from chatbot.periods import display_date, resolve_period  # noqa: E402
+
 app = Flask(__name__)
 # Set SPENDLY_SECRET_KEY in production; the fallback is for local dev only.
-app.secret_key = os.environ.get("SPENDLY_SECRET_KEY", "dev-only-insecure-key")
+# With SPENDLY_ENV=production the app refuses to start without a real key,
+# because anyone who knows the fallback could forge a login session.
+_secret_key = os.environ.get("SPENDLY_SECRET_KEY", "").strip()
+if not _secret_key and os.environ.get("SPENDLY_ENV") == "production":
+    raise RuntimeError("SPENDLY_SECRET_KEY must be set when SPENDLY_ENV=production.")
+app.secret_key = _secret_key or "dev-only-insecure-key"
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+# Requests are small forms and short chat messages; reject anything larger
+# than 16 KB with 413 before it is parsed.
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 with app.app_context():
     init_db()
@@ -185,8 +199,8 @@ def parse_date_range(args):
     returns (None, None, DATE_RANGE_ERROR) so the page falls back to all time.
     """
     try:
-        start = _parse_iso(args.get("start"))
-        end = _parse_iso(args.get("end"))
+        start = parse_iso(args.get("start"))
+        end = parse_iso(args.get("end"))
     except ValueError:
         return None, None, DATE_RANGE_ERROR
     if start and end and start > end:
@@ -198,35 +212,28 @@ def parse_date_range(args):
     )
 
 
+# Profile presets: (label, period name in chatbot/periods.py). The chat uses
+# the same period definitions, so its totals cover the same dates.
+_PRESETS = [
+    ("This month", "this_month"),
+    ("Last month", "last_month"),
+    ("Last 3 months", "last_3_months"),
+    ("All time", "all_time"),
+]
+
+
 def build_presets(today):
     """[{"label", "start", "end"}] with ISO strings; All time has None bounds."""
-    first_this = today.replace(day=1)
-    last_prev = first_this - timedelta(days=1)
-    first_prev = last_prev.replace(day=1)
-    first_two_back = (first_prev - timedelta(days=1)).replace(day=1)
-    return [
-        {
-            "label": "This month",
-            "start": first_this.isoformat(),
-            "end": today.isoformat(),
-        },
-        {
-            "label": "Last month",
-            "start": first_prev.isoformat(),
-            "end": last_prev.isoformat(),
-        },
-        {
-            "label": "Last 3 months",
-            "start": first_two_back.isoformat(),
-            "end": today.isoformat(),
-        },
-        {"label": "All time", "start": None, "end": None},
-    ]
+    presets = []
+    for label, period in _PRESETS:
+        start, end = resolve_period(period, today)
+        presets.append({"label": label, "start": start, "end": end})
+    return presets
 
 
 def _display_date(iso):
-    """'YYYY-MM-DD' -> 'DD Mon YYYY'."""
-    return datetime.strptime(iso, "%Y-%m-%d").strftime("%d %b %Y")
+    """'YYYY-MM-DD' -> 'DD Mon YYYY' (shared with the chat's date text)."""
+    return display_date(iso)
 
 
 def format_range_caption(start, end):
@@ -427,6 +434,36 @@ def delete_expense(id):
     return render_template("delete_expense.html", expense=expense_to_summary(expense))
 
 
+# Chat (Step 11: read-only)
+@app.route("/chat")
+def chat():
+    if current_user() is None:
+        return redirect(url_for("login"))
+    return render_template("chat.html", available=chatbot.is_available())
+
+
+@app.route("/chat/message", methods=["POST"])
+def chat_message():
+    user = current_user()
+    if user is None:
+        abort(401)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        abort(400)
+    message = data.get("message")
+    if not isinstance(message, str) or not message.strip():
+        abort(400)
+    if not chatbot.is_available():
+        abort(503)
+    # The user id always comes from the session, never from the request body.
+    try:
+        reply = chatbot.answer(message.strip(), user["id"])
+    except Exception:
+        app.logger.exception("Chat request failed")
+        abort(503)
+    return jsonify(reply=reply)
+
+
 # ------------------------------------------------------------------ #
 # Placeholder routes — students will implement these                  #
 # ------------------------------------------------------------------ #
@@ -447,4 +484,6 @@ def logout():
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5001)
+    # Debug mode (reloader and in-browser debugger) only when asked for, so
+    # `python app.py` never exposes the debugger by accident.
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1", port=5001)
