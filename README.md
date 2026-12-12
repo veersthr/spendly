@@ -49,12 +49,14 @@ The first run creates `expense_tracker.db` in the project folder and fills it wi
 
 ## Configuration
 
-Both environment variables are optional for local development.
+These environment variables are optional for local development.
 
 | Variable | Purpose | Default |
 |---|---|---|
 | `SPENDLY_SECRET_KEY` | Signs login sessions. **Always set this in production** to a long random value. | An insecure development key |
 | `SPENDLY_DB_PATH` | Path to the SQLite database file | `expense_tracker.db` in the project folder |
+| `SPENDLY_ENV` | Set to `production` to make the app refuse to start without `SPENDLY_SECRET_KEY` | `development` |
+| `FLASK_DEBUG` | `1` turns on debug mode (auto-reload, debugger) for `python app.py`. Never in production | Off |
 
 You can generate a secret key with:
 

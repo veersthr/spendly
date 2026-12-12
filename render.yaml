@@ -16,6 +16,9 @@ services:
         value: 3.12.7
       - key: SPENDLY_SECRET_KEY
         generateValue: true
+      # Makes the app refuse to start if SPENDLY_SECRET_KEY is ever missing.
+      - key: SPENDLY_ENV
+        value: production
       # Chatbot keys: set in the Render dashboard, never committed.
       - key: GROQ_API_KEY
         sync: false

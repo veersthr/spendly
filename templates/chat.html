@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block title %}Chat — Spendly{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
+{% endblock %}
+
+{% block content %}
+{% set disabled = '' if available else 'disabled' %}
+
+<section class="auth-section chat-section">
+    <div class="auth-container chat-container">
+
+        <div class="auth-header">
+            <h1 class="auth-title">Ask about your spending</h1>
+            <p class="auth-subtitle">The assistant answers questions about your own expenses in ₹. It can't add, edit or delete expenses yet.</p>
+        </div>
+
+        <div class="auth-card chat-card">
+            {% if not available %}
+            <div class="chat-notice" role="status">
+                The assistant is unavailable right now. Your expenses are still on the
+                <a href="{{ url_for('profile') }}">Your Expenses</a> page.
+            </div>
+            {% endif %}
+
+            <div class="chat-messages" data-chat-messages aria-live="polite"></div>
+
+            <div class="chat-examples" aria-label="Example questions">
+                <button type="button" class="chat-example" data-chat-example
+                        {{ disabled }}>How much did I spend this month?</button>
+                <button type="button" class="chat-example" data-chat-example
+                        {{ disabled }}>What did I spend on Food last month?</button>
+                <button type="button" class="chat-example" data-chat-example
+                        {{ disabled }}>Show my last 10 expenses</button>
+            </div>
+
+            <form class="chat-form" data-chat-form
+                  data-chat-url="{{ url_for('chat_message') }}">
+                <label for="chat-input" class="chat-label">Ask about your spending</label>
+                <div class="chat-input-row">
+                    <textarea id="chat-input" name="message" class="form-input chat-input"
+                              rows="2" placeholder="e.g. How much did I spend on Transport this week?"
+                              {{ disabled }}></textarea>
+                    <button type="submit" class="btn-submit chat-send"
+                            {{ disabled }}>Send</button>
+                </div>
+            </form>
+        </div>
+
+    </div>
+</section>
+
+{% endblock %}

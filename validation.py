@@ -7,12 +7,15 @@ import re
 from datetime import datetime
 
 
-def _parse_iso(value):
+def parse_iso(value):
     """Return a date for 'YYYY-MM-DD', None if blank; raise ValueError if invalid."""
     value = (value or "").strip()
     if not value:
         return None
     return datetime.strptime(value, "%Y-%m-%d").date()
+
+
+_parse_iso = parse_iso  # older name, kept so existing imports keep working
 
 
 EXPENSE_CATEGORIES = [
@@ -67,7 +70,7 @@ def validate_expense_form(form, today):
     if raw["category"] not in EXPENSE_CATEGORIES:
         return raw, CATEGORY_ERROR
     try:
-        spent_on = _parse_iso(raw["date"])
+        spent_on = parse_iso(raw["date"])
     except ValueError:
         spent_on = None
     if spent_on is None or spent_on > today:
