@@ -85,6 +85,27 @@ def display_date(iso):
     return parse_iso(iso).strftime("%d %b %Y")
 
 
+# The fields of an expense, in display order, shared by the Confirm card
+# (app.py) and the Expense agent's change text (tools.py).
+EXPENSE_FIELDS = (
+    ("amount", "Amount"),
+    ("category", "Category"),
+    ("date", "Date"),
+    ("description", "Description"),
+)
+
+
+def format_field(key, value):
+    """One expense field as display text: ₹ amounts, DD Mon YYYY dates."""
+    if key == "amount":
+        return format_inr(value)
+    if key == "date":
+        return display_date(value)
+    if key == "description":
+        return value or "—"
+    return str(value)
+
+
 def describe_range(start, end):
     """Human text for a resolved range, e.g. '01 Dec 2026 to 12 Dec 2026'."""
     if start and end:

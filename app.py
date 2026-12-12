@@ -1,4 +1,6 @@
+import json
 import os
+import secrets
 import sqlite3
 from datetime import date, datetime
 
@@ -7,6 +9,7 @@ from flask import (
     Flask,
     abort,
     jsonify,
+    make_response,
     redirect,
     render_template,
     request,
@@ -19,7 +22,10 @@ from werkzeug.security import check_password_hash
 # at import time. A missing file is fine, and real env vars are never overridden.
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
+import database.db as db  # noqa: E402  (confirm outcome constants)
 from database.db import (  # noqa: E402
+    cancel_pending_action,
+    confirm_pending_action,
     create_expense,
     create_user,
     delete_expense as db_delete_expense,
@@ -27,6 +33,7 @@ from database.db import (  # noqa: E402
     get_db,
     get_expense_by_id,
     get_expense_summary,
+    get_pending_action,
     get_user_by_email,
     get_user_by_id,
     get_user_expenses,
@@ -43,7 +50,13 @@ from validation import (  # noqa: E402
 # Call chatbot.answer / chatbot.is_available through the module so tests can
 # monkeypatch them.
 import chatbot  # noqa: E402
-from chatbot.periods import display_date, resolve_period  # noqa: E402
+from chatbot.periods import (  # noqa: E402
+    EXPENSE_FIELDS,
+    display_date,
+    format_inr,
+    format_field,
+    resolve_period,
+)
 
 app = Flask(__name__)
 # Set SPENDLY_SECRET_KEY in production; the fallback is for local dev only.
@@ -81,6 +94,47 @@ def current_user():
     if row is None:
         session.clear()
     return row
+
+
+def csrf_token():
+    """The session's CSRF token, created on first use.
+
+    Login clears the session, so every login gets a new token.
+    """
+    token = session.get("csrf_token")
+    if not token:
+        token = session["csrf_token"] = secrets.token_urlsafe(32)
+    return token
+
+
+@app.context_processor
+def inject_csrf_token():
+    return {"csrf_token": csrf_token}
+
+
+def check_csrf():
+    """abort(403) unless the X-CSRF-Token header matches the session token."""
+    expected = session.get("csrf_token") or ""
+    sent = request.headers.get("X-CSRF-Token") or ""
+    # Compare bytes: compare_digest() raises on non-ASCII str input.
+    if not expected or not secrets.compare_digest(
+        expected.encode(), sent.encode("utf-8", "surrogateescape")
+    ):
+        abort(403)
+
+
+def require_chat_user():
+    """The session user for a chat POST: 401 if logged out, 403 on bad CSRF."""
+    user = current_user()
+    if user is None:
+        abort(401)
+    check_csrf()
+    return user
+
+
+def abort_json(code, **body):
+    """abort() with a small JSON body (for the chat's fetch() calls)."""
+    abort(make_response(jsonify(**body), code))
 
 
 # ------------------------------------------------------------------ #
@@ -434,7 +488,51 @@ def delete_expense(id):
     return render_template("delete_expense.html", expense=expense_to_summary(expense))
 
 
-# Chat (Step 11: read-only)
+# Chat (Step 11: questions; Step 12: changes behind a Confirm card)
+_ACTION_TITLES = {
+    "add": "Add expense",
+    "edit": "Edit expense",
+    "delete": "Delete expense",
+    "restore": "Restore expense",
+}
+_ACTION_DONE = {
+    "add": "Added",
+    "edit": "Updated",
+    "delete": "Deleted",
+    "restore": "Restored",
+}
+
+
+def build_action_card(row):
+    """Shape a pending_actions row as the JSON Confirm card."""
+    payload = json.loads(row["payload"])
+    new, old = payload.get("new"), payload.get("old")
+    shown = new if new is not None else old
+    fields = []
+    for key, label in EXPENSE_FIELDS:
+        field = {"label": label, "old": None, "new": format_field(key, shown[key])}
+        if row["action"] == "edit" and old[key] != new[key]:
+            field["old"] = format_field(key, old[key])
+        fields.append(field)
+    return {
+        "id": row["id"],
+        "kind": row["action"],
+        "title": _ACTION_TITLES[row["action"]],
+        "fields": fields,
+        "expires_at": row["expires_at"],
+        "confirm_url": url_for("confirm_chat_action", action_id=row["id"]),
+        "cancel_url": url_for("cancel_chat_action", action_id=row["id"]),
+    }
+
+
+def describe_saved_action(action, values):
+    """'Added ₹250.00 · Food · 12 Dec 2026.' for a confirmed change."""
+    return (
+        f"{_ACTION_DONE[action]} {format_inr(values['amount'])} · "
+        f"{values['category']} · {display_date(values['date'])}."
+    )
+
+
 @app.route("/chat")
 def chat():
     if current_user() is None:
@@ -444,9 +542,7 @@ def chat():
 
 @app.route("/chat/message", methods=["POST"])
 def chat_message():
-    user = current_user()
-    if user is None:
-        abort(401)
+    user = require_chat_user()
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         abort(400)
@@ -457,11 +553,52 @@ def chat_message():
         abort(503)
     # The user id always comes from the session, never from the request body.
     try:
-        reply = chatbot.answer(message.strip(), user["id"])
+        result = chatbot.answer(message.strip(), user["id"])
     except Exception:
         app.logger.exception("Chat request failed")
         abort(503)
-    return jsonify(reply=reply)
+    card = None
+    if result.get("action_id"):
+        row = get_pending_action(result["action_id"], user["id"])
+        if row is None:
+            app.logger.warning("Prepared action %s not found", result["action_id"])
+        else:
+            card = build_action_card(row)
+    return jsonify(reply=result["reply"], action=card)
+
+
+@app.route("/chat/actions/<int:action_id>/confirm", methods=["POST"])
+def confirm_chat_action(action_id):
+    user = require_chat_user()
+    try:
+        result = confirm_pending_action(action_id, user["id"], date.today())
+    except sqlite3.OperationalError:
+        # e.g. "database is locked": nothing was saved, so a retry is safe.
+        app.logger.exception("Confirming chat action %s failed", action_id)
+        abort(503)
+    if result.outcome == db.NOT_FOUND:
+        abort(404)
+    if result.outcome == db.NOT_PENDING:
+        abort_json(409, status=result.detail)
+    if result.outcome == db.EXPIRED:
+        abort_json(410, status="expired")
+    if result.outcome in (db.CONFLICT, db.INVALID):
+        abort_json(409, status="conflict", message=result.detail)
+    return jsonify(
+        status="confirmed",
+        message=describe_saved_action(result.action, result.values),
+    )
+
+
+@app.route("/chat/actions/<int:action_id>/cancel", methods=["POST"])
+def cancel_chat_action(action_id):
+    user = require_chat_user()
+    if cancel_pending_action(action_id, user["id"]):
+        return jsonify(status="cancelled")
+    row = get_pending_action(action_id, user["id"])
+    if row is None:
+        abort(404)
+    abort_json(409, status=row["status"])
 
 
 # ------------------------------------------------------------------ #

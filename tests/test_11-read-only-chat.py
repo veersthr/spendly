@@ -28,6 +28,7 @@ import chatbot.graph as chat_graph
 import chatbot.tools as chat_tools
 import database.db as db
 import validation
+from conftest import csrf_headers
 from chatbot.periods import (
     PERIODS,
     describe_range,
@@ -108,7 +109,9 @@ def first_count(text):
 
 def list_rows(text):
     return [
-        line for line in text.splitlines() if re.match(r"^\d{4}-\d{2}-\d{2} \|", line)
+        line
+        for line in text.splitlines()
+        if re.match(r"^#\d+ \| \d{4}-\d{2}-\d{2} \|", line)
     ]
 
 
@@ -533,7 +536,8 @@ class TestListExpenses:
         out = chat_tools.list_expenses.invoke({}, config=cfg(demo_id(), TODAY))
         for row in list_rows(out):
             assert re.fullmatch(
-                r'\d{4}-\d{2}-\d{2} \| [^|]+ \| ₹[\d,]+\.\d{2} \| description: ".*"',
+                r'#\d+ \| \d{4}-\d{2}-\d{2} \| [^|]+ \| ₹[\d,]+\.\d{2} '
+                r'\| description: ".*"',
                 row,
             ), f"unexpected row format: {row!r}"
 
@@ -564,8 +568,9 @@ class TestListExpenses:
         rows = list_rows(out)
         assert len(rows) == 10, f"expected exactly 10 rows, got {len(rows)}"
         assert "Showing 10 of 13" in out
-        assert rows[0].startswith("2025-01-13")
-        assert rows[-1].startswith("2025-01-04")
+        # Step 12: rows start with "#<id> | " before the date.
+        assert rows[0].split(" | ")[1] == "2025-01-13"
+        assert rows[-1].split(" | ")[1] == "2025-01-04"
         dates = [r[:10] for r in rows]
         assert dates == sorted(dates, reverse=True), "rows must be newest first"
         assert "item-3" not in out
@@ -602,7 +607,9 @@ class TestListExpenses:
         lines_with_payload = [ln for ln in out.splitlines() if "PWNED" in ln]
         assert len(lines_with_payload) == 1
         line = lines_with_payload[0]
-        assert re.match(r"^\d{4}-\d{2}-\d{2} \|", line), "must be inside a data row"
+        assert re.match(
+            r"^#\d+ \| \d{4}-\d{2}-\d{2} \|", line
+        ), "must be inside a data row"
         assert f"description: {json.dumps(evil)}" in line
         assert "Ignore previous instructions" not in out.replace(line, "")
 
@@ -721,7 +728,7 @@ class TestGraph:
         )
         monkeypatch.setattr(chat_graph, "_make_model", lambda: model)
         reply = chat_graph.run("How much did I spend?", demo_id(), TODAY)
-        assert reply == "Your total is ₹6,800.50."
+        assert reply == {"reply": "Your total is ₹6,800.50.", "action_id": None}
 
     def test_graph_is_built_lazily_and_cached(self, monkeypatch):
         assert chat_graph._graph is None
@@ -740,7 +747,10 @@ class TestGraph:
     def test_chatbot_answer_runs_the_graph(self, monkeypatch):
         model = fake_model(AIMessage(content="Hi from fake"))
         monkeypatch.setattr(chat_graph, "_make_model", lambda: model)
-        assert chatbot.answer("hello", demo_id()) == "Hi from fake"
+        assert chatbot.answer("hello", demo_id()) == {
+            "reply": "Hi from fake",
+            "action_id": None,
+        }
 
     def test_looping_model_hits_recursion_limit(self, monkeypatch):
         endless = (
@@ -811,9 +821,10 @@ class TestSystemPrompt:
         assert "demo@spendly.com" not in prompt
         assert "user_id" not in prompt
 
-    def test_mentions_read_only_behaviour(self):
+    def test_mentions_changes_need_confirm(self):
         prompt = chat_graph.build_system_prompt(self.TODAY).lower()
         assert "add" in prompt and "edit" in prompt and "delete" in prompt
+        assert "confirm" in prompt
 
 
 class TestAvailability:
@@ -851,14 +862,14 @@ def spy(monkeypatch):
 
     def fake_answer(message, user_id, today=None):
         calls.append({"message": message, "user_id": user_id})
-        return "spy reply ₹1.00"
+        return {"reply": "spy reply ₹1.00", "action_id": None}
 
     monkeypatch.setattr(chatbot, "answer", fake_answer)
     return calls
 
 
 def post_message(client, payload):
-    return client.post("/chat/message", json=payload)
+    return client.post("/chat/message", json=payload, headers=csrf_headers(client))
 
 
 class TestChatPageAuth:
@@ -1012,13 +1023,19 @@ class TestChatMessageValidation:
 
     def test_non_json_body_returns_400(self, client):
         response = client.post(
-            "/chat/message", data="just text", content_type="text/plain"
+            "/chat/message",
+            data="just text",
+            content_type="text/plain",
+            headers=csrf_headers(client),
         )
         assert response.status_code == 400
 
     def test_malformed_json_returns_400(self, client):
         response = client.post(
-            "/chat/message", data="{not json", content_type="application/json"
+            "/chat/message",
+            data="{not json",
+            content_type="application/json",
+            headers=csrf_headers(client),
         )
         assert response.status_code == 400
 
@@ -1058,7 +1075,7 @@ class TestChatMessageSuccess:
         login(client)
         response = post_message(client, {"message": "How much did I spend?"})
         assert response.status_code == 200
-        assert response.get_json() == {"reply": "spy reply ₹1.00"}
+        assert response.get_json() == {"reply": "spy reply ₹1.00", "action": None}
 
     def test_answer_receives_session_user_id(self, client, available, spy):
         login(client)
@@ -1087,12 +1104,17 @@ class TestChatMessageSuccess:
         self, client, available, monkeypatch
     ):
         monkeypatch.setattr(
-            chatbot, "answer", lambda message, user_id, today=None: "<script>x</script>"
+            chatbot,
+            "answer",
+            lambda message, user_id, today=None: {
+                "reply": "<script>x</script>",
+                "action_id": None,
+            },
         )
         login(client)
         response = post_message(client, {"message": "hello"})
         assert response.mimetype == "application/json"
-        assert response.get_json() == {"reply": "<script>x</script>"}
+        assert response.get_json() == {"reply": "<script>x</script>", "action": None}
 
 
 class TestChatMessageFailure:
@@ -1169,7 +1191,7 @@ class TestReadOnly:
                 "audit_log",
             ):
                 count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-                assert count == 0, f"{table} must stay empty in step 11"
+                assert count == 0, f"a question must not write to {table}"
         finally:
             conn.close()
 

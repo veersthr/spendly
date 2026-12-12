@@ -15,13 +15,19 @@ spendly/
 ├── validation.py       # Shared expense validation rules (forms + chatbot):
 │                       #   validate_expense_form(), EXPENSE_CATEGORIES —
 │                       #   pure functions, no Flask, no DB
-├── chatbot/            # Chat assistant (Step 11: read-only). No SQL here:
-│   ├── __init__.py     #   answer(message, user_id), is_available()
+├── chatbot/            # Chat assistant (Steps 11–12). No SQL here:
+│   ├── __init__.py     #   answer(message, user_id) -> {"reply",
+│   │                   #   "action_id"}, is_available()
+│   ├── context.py      #   config_context(): (user_id, today) from the
+│   │                   #   graph config; raises if the user id is missing
 │   ├── periods.py      #   period names -> ISO dates (shared with Profile
-│   │                   #   presets), format_inr(); pure functions
-│   ├── tools.py        #   read-only LangChain tools; user id comes from the
-│   │                   #   graph config, never from the LLM
-│   └── graph.py        #   LangGraph: orchestrator -> RAG agent <-> tools
+│   │                   #   presets), format_inr(), EXPENSE_FIELDS /
+│   │                   #   format_field(); pure functions
+│   ├── tools.py        #   LangChain tools: read-only TOOLS (RAG) and
+│   │                   #   EXPENSE_TOOLS (prepare_* only create pending
+│   │                   #   actions); user id comes from the graph config
+│   └── graph.py        #   LangGraph: orchestrator (router) -> RAG agent or
+│                       #   Expense agent <-> tools; ends at a Confirm card
 ├── database/
 │   └── db.py           # SQLite helpers: get_db(), init_db(), seed_db(),
 │                       #   get_user_by_email(), create_user(),
@@ -30,7 +36,9 @@ spendly/
 │                       #   delete_expense(),
 │                       #   get_user_expenses(),
 │                       #   get_expense_summary(), get_category_totals()
-│                       #   (last three take optional start_date/end_date)
+│                       #   (last three take optional start_date/end_date);
+│                       #   Step 12: get_deleted_expense(s)(),
+│                       #   restore_expense(), *_pending_action() helpers
 ├── docs/               # chatbot_reference.md (chatbot roadmap), PROJECT_DIAGRAM.md
 ├── templates/
 │   ├── base.html       # Shared layout — all templates must extend this
@@ -135,7 +143,9 @@ pytest -s
 | `GET /expenses/<id>/delete` | Implemented (Step 9) — renders the `delete_expense.html` confirmation page; never deletes; 404 if the id is missing or belongs to another user; same logged-out / deleted-user redirects as `/expenses/add` |
 | `POST /expenses/<id>/delete` | Implemented (Step 9) — ownership checked first (404), then soft-deletes via `delete_expense()`, which sets `deleted_at` (rowcount 0 → 404) and redirects to `/profile`; the request body is ignored |
 | `GET /chat` | Implemented (Step 11) — renders `chat.html`; shows an "unavailable" notice and a disabled form when `GROQ_API_KEY` is not set; same logged-out / deleted-user redirects as `/expenses/add` |
-| `POST /chat/message` | Implemented (Step 11) — JSON `{"message"}` → `{"reply"}` via `chatbot.answer()` for the session user (body `user_id` is ignored); 401 logged out, 400 blank/non-JSON, 503 no key or model error (logged, never returned). Read-only: nothing is saved |
+| `POST /chat/message` | Implemented (Steps 11–12) — JSON `{"message"}` → `{"reply", "action"}` via `chatbot.answer()` for the session user (body `user_id` is ignored); `action` is a Confirm card (`id`, `kind`, `title`, `fields`, `expires_at`, `confirm_url`, `cancel_url`) or `null`; 401 logged out, 403 bad/missing `X-CSRF-Token`, 400 blank/non-JSON, 503 no key or model error (logged, never returned). Never saves an expense |
+| `POST /chat/actions/<id>/confirm` | Implemented (Step 12) — applies a pending chat change via `confirm_pending_action()` (one transaction: claim, change, `audit_log` row); 401 logged out, 403 CSRF, 404 missing/foreign, 409 already handled or the expense changed, 410 expired (10 minutes); body ignored |
+| `POST /chat/actions/<id>/cancel` | Implemented (Step 12) — marks a pending chat change `cancelled`; never touches expenses; 401 / 403 / 404, 409 if no longer pending |
 
 **Do not implement a stub route unless the active task explicitly targets that step.**
 
@@ -148,10 +158,11 @@ pytest -s
 - **Never put DB logic in route functions** — it belongs in `database/db.py`
 - **Never install new packages** mid-feature without flagging it — keep `requirements.txt` in sync
 - **Never use JS frameworks** — the frontend is intentionally vanilla
-- **`database/db.py` helpers that exist:** `get_db()`, `init_db()`, `seed_db()`, `get_user_by_email()`, `create_user()`, `get_user_by_id()`, `create_expense()`, `get_expense_by_id()`, `update_expense()`, `delete_expense()` (all three filter on `id = ? AND user_id = ? AND deleted_at IS NULL`; the last two return the rowcount; `delete_expense()` is a soft delete that sets `deleted_at`, it never removes the row), `get_user_expenses()`, `get_expense_summary()`, `get_category_totals()` (the last three accept optional `start_date=None, end_date=None` ISO bounds, inclusive; every expense query filters on `user_id = ?` and `deleted_at IS NULL` via `_EXPENSE_SCOPE`) — do not assume any others exist until the step that implements them
+- **`database/db.py` helpers that exist:** `get_db()`, `init_db()`, `seed_db()`, `get_user_by_email()`, `create_user()`, `get_user_by_id()`, `create_expense()`, `get_expense_by_id()`, `update_expense()`, `delete_expense()` (these write/read helpers take an optional `conn=` so `confirm_pending_action()` can run them inside its transaction; all three filter on `id = ? AND user_id = ? AND deleted_at IS NULL`; the last two return the rowcount; `delete_expense()` is a soft delete that sets `deleted_at`, it never removes the row), `get_user_expenses()`, `get_expense_summary()`, `get_category_totals()` (the last three accept optional `start_date=None, end_date=None` ISO bounds, inclusive; every expense query filters on `user_id = ?` and `deleted_at IS NULL` via `_EXPENSE_SCOPE`), and from Step 12 `get_deleted_expenses()`, `get_deleted_expense()`, `restore_expense()` (these three filter `deleted_at IS NOT NULL`), `create_pending_action()`, `get_pending_action()`, `cancel_pending_action()`, `confirm_pending_action()` (the only code path that applies a chat change; returns a `ConfirmResult` with an outcome constant such as `db.CONFIRMED` / `db.CONFLICT`; in one transaction it refuses an edit/delete/restore whose expense no longer matches the card, re-validates with `validate_expense_form()`, and writes `audit_log` with `source = 'chat'`) — do not assume any others exist until the step that implements them
 - **Soft delete:** `expenses.deleted_at` is NULL for active rows. Every expense read and write must filter `deleted_at IS NULL`; never `DELETE FROM expenses`
-- **Chatbot code (Step 11):** `chatbot/` holds the agent code and never contains SQL; its tools read only through `get_expense_summary()`, `get_category_totals()` and `get_user_expenses()`, and take the user id from the graph config (`configurable.user_id`), never from the LLM. The Groq model is built lazily, so the app starts without `GROQ_API_KEY`. Tests must never call Groq
-- **Chatbot tables (Step 10, no helpers yet):** `chat_threads`, `chat_messages` (`role` is `user`/`assistant`), `pending_actions` (prepared changes waiting for Confirm; `status` is `pending`/`confirmed`/`cancelled`/`expired`) and `audit_log` (one row per confirmed change; `source` is `form`/`chat`). Their `user_id` foreign keys use `ON DELETE CASCADE`. `init_db()` creates them and migrates older databases (adds `deleted_at`, `idx_expenses_user_date`)
+- **Chatbot code (Steps 11–12):** `chatbot/` holds the agent code and never contains SQL or the write helpers' names (a test scans for them). Tools take the user id from the graph config (`configurable.user_id`), never from the LLM. The RAG agent's tools only read. The Expense agent's `prepare_add` / `prepare_edit` / `prepare_delete` / `prepare_restore` validate with `validate_expense_form()` and only call `create_pending_action()`; nothing is saved until the user presses Confirm, which runs `confirm_pending_action()` from the confirm route. A small LLM router picks the agent and falls back to the RAG agent on any error. The Groq models are built lazily, so the app starts without `GROQ_API_KEY`. Tests must never call Groq (`tests/conftest.py` replaces the router)
+- **CSRF (Step 12):** `base.html` renders `<meta name="csrf-token">` from `csrf_token()` (stored in the session); every chat POST must send it as `X-CSRF-Token`, checked by `require_chat_user()` / `check_csrf()` → 403 (use `require_chat_user()` in every new chat POST route). In tests use `conftest.csrf_headers(client)` after logging in. The HTML forms rely on `SameSite=Lax` for now
+- **Chatbot tables (Step 10; `pending_actions` and `audit_log` used from Step 12, threads and messages not yet):** `chat_threads`, `chat_messages` (`role` is `user`/`assistant`), `pending_actions` (prepared changes waiting for Confirm; `status` is `pending`/`confirmed`/`cancelled`/`expired`) and `audit_log` (one row per confirmed change; `source` is `form`/`chat`). Their `user_id` foreign keys use `ON DELETE CASCADE`. `init_db()` creates them and migrates older databases (adds `deleted_at`, `idx_expenses_user_date`)
 - **Environment variables:** `SPENDLY_SECRET_KEY`, `SPENDLY_ENV` (`production` makes a missing secret key a startup error), `FLASK_DEBUG` (`1` enables debug mode for `python app.py`), `SPENDLY_DB_PATH`, `GROQ_API_KEY`, `LANGSMITH_API_KEY`, `LANGSMITH_TRACING`, `LANGSMITH_PROJECT` (see `.env.example`). `app.py` loads a local `.env` with `load_dotenv()` before importing `database.db`. Never commit `.env` or keys
 - **FK enforcement is manual** — SQLite foreign keys are off by default; `get_db()` must run `PRAGMA foreign_keys = ON` on every connection
 - **Auth state lives in the Flask session:** `session["user_id"]` and `session["user_name"]` are set on login and cleared on logout. The secret key comes from `SPENDLY_SECRET_KEY` (dev fallback in `app.py`, refused when `SPENDLY_ENV=production`). `MAX_CONTENT_LENGTH` is 16 KB

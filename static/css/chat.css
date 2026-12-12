@@ -145,3 +145,114 @@
     .chat-input-row { flex-direction: column; align-items: stretch; }
     .chat-send { width: 100%; }
 }
+
+/* Confirm card (Step 12): a prepared change waiting for Confirm */
+.chat-action {
+    align-self: flex-start;
+    width: min(100%, 26rem);
+    padding: 0.85rem 1rem;
+    background: var(--paper-card);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius-md);
+    color: var(--ink);
+}
+
+.chat-action-title {
+    margin: 0 0 0.5rem;
+    font-family: var(--font-display);
+    font-size: 1.05rem;
+    font-weight: 400;
+}
+
+.chat-action-fields {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.3rem 0.9rem;
+    margin: 0 0 0.6rem;
+    font-size: 0.9rem;
+}
+
+.chat-action-fields dt {
+    color: var(--ink-muted);
+}
+
+.chat-action-fields dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.chat-action-old {
+    margin-right: 0.4rem;
+    color: var(--ink-faint);
+    text-decoration: line-through;
+}
+
+.chat-action-expiry {
+    margin: 0 0 0.75rem;
+    color: var(--ink-muted);
+    font-size: 0.8rem;
+}
+
+.chat-action-buttons {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.chat-action-confirm,
+.chat-action-cancel {
+    padding: 0.45rem 1rem;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-body);
+    font-size: 0.9rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.chat-action-confirm {
+    background: var(--accent);
+    border: 1px solid var(--accent);
+    color: var(--paper);
+}
+
+.chat-action-cancel {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--ink-soft);
+}
+
+.chat-action-confirm:disabled,
+.chat-action-cancel:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.chat-action-status {
+    margin: 0.6rem 0 0;
+    font-size: 0.9rem;
+    font-weight: 500;
+}
+
+.chat-action--confirmed {
+    background: var(--accent-light);
+}
+
+.chat-action--cancelled {
+    background: var(--paper-warm);
+    border-left-color: var(--border);
+}
+
+.chat-action--error {
+    background: var(--danger-light);
+    border-left-color: var(--danger);
+}
+
+.chat-action--error .chat-action-status {
+    color: var(--danger-dark);
+}
+
+@media (max-width: 600px) {
+    .chat-action-buttons {
+        flex-direction: column;
+    }
+}
