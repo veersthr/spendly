@@ -1,4 +1,4 @@
-"""Spendly chat assistant (read-only at Step 11).
+"""Spendly chat assistant (questions since Step 11, Confirm-card changes since Step 12).
 
 Kept light to import: LangGraph and Groq load only when a message is answered.
 """
@@ -13,7 +13,8 @@ def is_available():
 
 
 def answer(message, user_id, today=None):
-    """The assistant's reply to message, using only user_id's expenses."""
+    """{"reply": str, "action_id": int | None} for message, using only
+    user_id's expenses. action_id names a pending change waiting for Confirm."""
     from chatbot.graph import run
 
     return run(message, user_id, today or date.today())

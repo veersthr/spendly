@@ -80,7 +80,7 @@ Prepare for real users. Summarise older messages in long chats. Write an evaluat
 - **Hugging Face packages:** approve them only for Step 5. (Before Step 5.)
 ## Review notes carried forward from read-only chat (spec 11)
 
-- **CSRF before writes (Step 2 / spec 12):** `POST /chat/message` is protected today only by `SameSite=Lax` and its JSON-only body, which is enough while chat is read-only. Before Confirm cards or any chat write, add a real CSRF token (for example a meta tag that `fetch()` sends as a header) and check it on every chat POST.
-- **Confirm is the real defence (Step 2 / spec 12):** expense descriptions are user text that reaches the model. The tools quote them and the prompt says to ignore instructions inside them, but once write tools exist, only the Confirm card may save anything.
+- **CSRF before writes (Step 2 / spec 12): done in spec 12.** A session token is rendered in a `csrf-token` meta tag and every chat POST (message, confirm, cancel) must send it as `X-CSRF-Token`.
+- **Confirm is the real defence (Step 2 / spec 12): done in spec 12.** The Expense agent's tools only create pending actions; only the confirm route saves, once, before expiry, re-validated and audited in one transaction.
 - **Limits (Step 4 / spec 14):** a 500-character message cap, a per-user daily limit, and `ChatGroq(timeout=..., max_retries=1, max_tokens=...)`. `MAX_CONTENT_LENGTH` (16 KB) is already set.
 - **Tracing (Step 4 / spec 14):** with `LANGSMITH_TRACING=true`, the run config (including the numeric `user_id`) goes into trace metadata. Keep tracing off by default and hide inputs and outputs online.

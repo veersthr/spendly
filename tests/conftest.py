@@ -45,3 +45,24 @@ def new_user(app):
         client.post("/login", data={"email": email, "password": password})
         return user_id
     return _new
+
+
+def csrf_headers(client):
+    """{"X-CSRF-Token": ...} for client's session, creating the token if needed.
+
+    Call it after logging in: login clears the session (and its token).
+    """
+    with client.session_transaction() as sess:
+        token = sess.get("csrf_token")
+        if not token:
+            token = sess["csrf_token"] = "test-csrf-token"
+    return {"X-CSRF-Token": token}
+
+
+@pytest.fixture(autouse=True)
+def no_real_router(monkeypatch):
+    """Tests never build the Groq-backed router (even with GROQ_API_KEY set)."""
+    import chatbot.graph as chat_graph
+
+    monkeypatch.setattr(chat_graph, "_make_router", lambda: (lambda text: "rag"))
+    monkeypatch.setattr(chat_graph, "_graph", None)
