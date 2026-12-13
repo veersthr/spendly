@@ -66,18 +66,21 @@ from database.db import (  # noqa: E402
     delete_expense as db_delete_expense,
     get_category_totals,
     get_chat_messages,
+    get_chat_summary,
     get_chat_thread,
     get_chat_threads,
     get_chat_usage,
     get_db,
     get_expense_by_id,
     get_expense_summary,
+    get_messages_to_summarise,
     get_pending_action,
     get_user_by_email,
     get_user_by_id,
     get_user_expenses,
     init_db,
     release_chat_message,
+    save_chat_summary,
     seed_db,
     update_expense,
 )
@@ -654,6 +657,47 @@ def load_history(thread_id, user_id):
     return [{"role": row["role"], "content": row["content"]} for row in rows]
 
 
+def refresh_summary(thread_id, user_id):
+    """The thread's summary of older messages (Step 16), or None.
+
+    Once chatbot.SUMMARY_BATCH messages older than the history window are not
+    yet in the summary, at most chatbot.SUMMARY_BATCH_MAX of them (oldest
+    first) are folded into it with one model call.
+    """
+    row = get_chat_summary(thread_id, user_id)
+    if row is None:
+        return None
+    rows = get_messages_to_summarise(thread_id, user_id, keep_last=chatbot.HISTORY_LIMIT)
+    if len(rows) < chatbot.SUMMARY_BATCH:
+        return row["summary"]
+    batch = rows[: chatbot.SUMMARY_BATCH_MAX]
+    new_summary = fold_into_summary(thread_id, row["summary"], batch)
+    if new_summary and save_chat_summary(
+        thread_id, user_id, new_summary, batch[-1]["id"]
+    ):
+        return new_summary
+    return row["summary"]
+
+
+def fold_into_summary(thread_id, summary, rows):
+    """The model's new summary, or None if the call fails or is paused.
+
+    Summaries are optional: a failure (a Groq rate limit too) is logged
+    without text and the reply goes ahead with the old summary, or none.
+    """
+    try:
+        return chatbot.summarise(
+            summary, [{"role": r["role"], "content": r["content"]} for r in rows]
+        )
+    except chatbot.SummaryPaused:
+        return None
+    except Exception as exc:
+        app.logger.warning(
+            "Chat summary for thread %s failed (%s)", thread_id, type(exc).__name__
+        )
+        return None
+
+
 def thread_payload(thread_id, title):
     """The thread keys of the POST /chat/message reply."""
     return {
@@ -757,23 +801,35 @@ def claim_or_abort(user_id, today):
 
 
 def answer_chat_message(uid, message, thread, thread_id, today, limit):
-    """Ask the model, save the exchange and build the JSON reply."""
+    """Ask the model, save the exchange and build the JSON reply.
+
+    429 {"error": "rate_limited"} when Groq's rate limits are reached, 503
+    for any other model or save failure; either way nothing is saved.
+    """
     created = thread is None
+    summary = None
     if created:
         title, history = make_thread_title(message), []
         thread_id = create_chat_thread(uid, title)
     else:
         title, history = thread["title"], load_history(thread_id, uid)
+        summary = refresh_summary(thread_id, uid)
+    # Passed only when there is one, so answer() stand-ins without the
+    # keyword keep working.
+    extra = {"summary": summary} if summary else {}
 
     try:
-        result = chatbot.answer(message, uid, history=history, thread_id=thread_id)
+        result = chatbot.answer(
+            message, uid, history=history, thread_id=thread_id, **extra
+        )
         saved = add_chat_exchange(thread_id, uid, message, result["reply"])
+    except chatbot.RateLimited:
+        app.logger.warning("Chat rate limited for user %s", uid)
+        drop_new_thread(created, thread_id, uid)
+        abort_json(429, error="rate_limited")
     except Exception:
         app.logger.exception("Chat request failed")
-        if created:
-            # Leave no empty thread behind when the first reply or its save
-            # fails (its pending actions go with it by cascade).
-            db_delete_chat_thread(thread_id, uid)
+        drop_new_thread(created, thread_id, uid)
         abort(503)
     if not saved:
         # The thread was deleted (in another tab) while the model answered.
@@ -786,6 +842,13 @@ def answer_chat_message(uid, message, thread, thread_id, today, limit):
         messages_left=messages_left(uid, limit, today),
         **thread_payload(thread_id, title),
     )
+
+
+def drop_new_thread(created, thread_id, user_id):
+    """Leave no empty thread behind when the first reply or its save fails
+    (its pending actions go with it by cascade)."""
+    if created:
+        db_delete_chat_thread(thread_id, user_id)
 
 
 @app.route(f"/chat/threads/<{CHAT_ID}:thread_id>/delete", methods=["POST"])

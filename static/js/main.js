@@ -51,7 +51,9 @@ if (chatForm) {
     // 429 bodies say which limit was hit.
     const limitErrors = {
         daily_limit: "You've reached today's message limit.",
-        busy: "Please wait for the reply to your last message."
+        busy: "Please wait for the reply to your last message.",
+        // Step 16: Groq's own rate limits, not the user's daily limit.
+        rate_limited: "The assistant is busy right now. Please try again in a minute."
     };
     const actionErrors = {
         401: chatErrors[401],
@@ -363,9 +365,17 @@ if (chatForm) {
                     return response.json().catch(function () {
                         return {};
                     }).then(function (body) {
-                        showError(limitErrors[body.error] || limitErrors.daily_limit);
-                        if (body.error !== "busy") {
+                        // An unknown 429 body is treated as the daily limit.
+                        const kind = Object.prototype.hasOwnProperty.call(limitErrors, body.error)
+                            ? body.error
+                            : "daily_limit";
+                        showError(limitErrors[kind]);
+                        if (kind === "daily_limit") {
                             showMessagesLeft(0);
+                        } else if (kind === "rate_limited" && !chatInput.value) {
+                            // Give the text back so it can be sent again.
+                            chatInput.value = message;
+                            updateCounter();
                         }
                     });
                 }

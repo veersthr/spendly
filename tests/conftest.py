@@ -21,6 +21,7 @@ def app(tmp_path, monkeypatch):
 @pytest.fixture
 def add_expense(app):
     """Factory: insert an expense directly and return its id."""
+
     def _add(user_id, amount, category, date_iso, description="x"):
         conn = db.get_db()
         try:
@@ -33,17 +34,19 @@ def add_expense(app):
             return cursor.lastrowid
         finally:
             conn.close()
+
     return _add
 
 
 @pytest.fixture
 def new_user(app):
     """Factory: create a user, log them in on `client`, return the user id."""
-    def _new(client, name="Asha Rao", email="asha@example.com",
-             password="password123"):
+
+    def _new(client, name="Asha Rao", email="asha@example.com", password="password123"):
         user_id = db.create_user(name, email, password)
         client.post("/login", data={"email": email, "password": password})
         return user_id
+
     return _new
 
 
@@ -69,6 +72,22 @@ def no_real_router(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_summariser(monkeypatch):
+    """Tests never build the Groq-backed summary model (Step 16). A summary
+    attempt fails, which app.py logs and ignores, so older tests see no
+    summary; Step 16 tests replace chatbot.summarise with a fake."""
+    import chatbot
+    import chatbot.graph as chat_graph
+
+    def refuse():
+        raise RuntimeError("tests never call Groq for summaries")
+
+    monkeypatch.setattr(chat_graph, "_make_summary_model", refuse)
+    # A failed summary pauses summaries for a while; each test starts fresh.
+    monkeypatch.setattr(chatbot, "_summary_paused_until", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def search_like_backend(monkeypatch):
     """Tests search with SQL LIKE unless they ask for fake_embedder (Step 15):
     no test downloads a model or needs sentence_transformers."""
@@ -84,10 +103,32 @@ def search_like_backend(monkeypatch):
 # how many of its words fall in each group, so "snacks", "nashta", "tea",
 # "samosa" and "chips" point the same way and "uber" does not.
 FAKE_CONCEPTS = {
-    "snack": {"snack", "snacks", "nashta", "nashte", "tea", "chai", "samosa",
-              "chips", "biscuit", "biscuits", "namkeen", "pakoda"},
-    "travel": {"uber", "ola", "auto", "cab", "taxi", "petrol", "metro",
-               "bus", "travel", "office"},
+    "snack": {
+        "snack",
+        "snacks",
+        "nashta",
+        "nashte",
+        "tea",
+        "chai",
+        "samosa",
+        "chips",
+        "biscuit",
+        "biscuits",
+        "namkeen",
+        "pakoda",
+    },
+    "travel": {
+        "uber",
+        "ola",
+        "auto",
+        "cab",
+        "taxi",
+        "petrol",
+        "metro",
+        "bus",
+        "travel",
+        "office",
+    },
     "bills": {"electricity", "bill", "bills", "rent", "wifi", "recharge"},
     "fun": {"movie", "movies", "netflix", "concert"},
 }

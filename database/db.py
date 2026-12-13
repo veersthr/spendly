@@ -9,8 +9,9 @@ from werkzeug.security import generate_password_hash
 
 from validation import normalize_description, validate_expense_form
 
-# SPENDLY_DB_PATH points the database at a persistent volume in production;
-# locally it falls back to expense_tracker.db in the project root.
+# SPENDLY_DB_PATH points the database somewhere else (on Render's free plan,
+# data/spendly.db inside the app, which is NOT kept across restarts or
+# redeploys); locally it falls back to expense_tracker.db in the project root.
 DB_PATH = os.environ.get("SPENDLY_DB_PATH") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "expense_tracker.db",
@@ -20,9 +21,20 @@ DB_PATH = os.environ.get("SPENDLY_DB_PATH") or os.path.join(
 def get_db():
     """Return a SQLite connection with Row access and foreign keys enabled.
 
-    The caller is responsible for closing the connection.
+    The caller is responsible for closing the connection. If the database's
+    folder is missing (a fresh deploy with SPENDLY_DB_PATH=data/spendly.db,
+    or the folder was removed), it is created and the connection retried
+    (Step 16); the normal path never touches the filesystem first. DB_PATH is
+    read on every call, because the tests point it at a temporary file.
     """
-    conn = sqlite3.connect(DB_PATH)
+    try:
+        conn = sqlite3.connect(DB_PATH)
+    except sqlite3.OperationalError:
+        folder = os.path.dirname(DB_PATH)
+        if not folder or os.path.isdir(folder):
+            raise
+        os.makedirs(folder, exist_ok=True)
+        conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -74,9 +86,20 @@ def init_db():
                            REFERENCES users(id) ON DELETE CASCADE,
                 title      TEXT NOT NULL,
                 created_at TEXT DEFAULT (datetime('now')),
-                updated_at TEXT DEFAULT (datetime('now'))
+                updated_at TEXT DEFAULT (datetime('now')),
+                summary      TEXT,
+                summary_upto INTEGER
             )
             """)
+        # Step 16: a short summary of the messages that dropped out of the
+        # history window; summary_upto is the newest chat_messages id in it.
+        thread_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(chat_threads)")
+        }
+        if "summary" not in thread_columns:
+            conn.execute("ALTER TABLE chat_threads ADD COLUMN summary TEXT")
+        if "summary_upto" not in thread_columns:
+            conn.execute("ALTER TABLE chat_threads ADD COLUMN summary_upto INTEGER")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS chat_messages (
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -728,6 +751,63 @@ def delete_chat_thread(thread_id, user_id):
     return rowcount
 
 
+# ------------------------------------------------------------------ #
+# Chat summaries (Step 16)                                            #
+# ------------------------------------------------------------------ #
+
+
+def get_chat_summary(thread_id, user_id):
+    """A row with the user's thread summary and summary_upto, or None if
+    the thread is missing or not theirs."""
+    return _read_one(
+        "SELECT summary, summary_upto FROM chat_threads "
+        "WHERE id = ? AND user_id = ?",
+        (thread_id, user_id),
+    )
+
+
+def get_messages_to_summarise(thread_id, user_id, keep_last):
+    """(id, role, content) rows not yet in the summary, oldest first.
+
+    Only messages older than the thread's last `keep_last` messages (those
+    still go to the model as history) and newer than summary_upto. A thread
+    that is missing or owned by someone else gives [].
+    """
+    if keep_last < 0:
+        return []
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT m.id, m.role, m.content FROM chat_messages m "
+            "JOIN chat_threads t ON t.id = m.thread_id "
+            "WHERE m.thread_id = ? AND t.user_id = ? "
+            "AND m.id > COALESCE(t.summary_upto, 0) "
+            "AND m.id NOT IN ("
+            "SELECT id FROM chat_messages WHERE thread_id = ? "
+            "ORDER BY id DESC LIMIT ?) "
+            "ORDER BY m.id",
+            (thread_id, user_id, thread_id, keep_last),
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def save_chat_summary(thread_id, user_id, summary, upto_id):
+    """Store the user's thread summary; returns rowcount.
+
+    Only moves forward: refused (0) when upto_id is not newer than the
+    stored summary_upto, so two overlapping requests cannot undo each
+    other. updated_at is not touched (the thread list order stays).
+    """
+    rowcount, _ = _write(
+        "UPDATE chat_threads SET summary = ?, summary_upto = ? "
+        "WHERE id = ? AND user_id = ? "
+        "AND (summary_upto IS NULL OR summary_upto < ?)",
+        (summary, upto_id, thread_id, user_id, upto_id),
+    )
+    return rowcount
+
+
 # Profile: expense scope (user + optional inclusive date bounds)
 # A fixed SQL fragment: the user filter, the soft-delete filter and the date
 # bounds always travel together, and every value is bound through a `?`
@@ -835,14 +915,18 @@ def _connection(conn=None):
         own.close()
 
 
-def _scoped_rows(conn, user_id, start_date, end_date, category, extra_sql="",
-                 extra_params=()):
+def _scoped_rows(
+    conn, user_id, start_date, end_date, category, extra_sql="", extra_params=()
+):
     """Active rows (id, amount, category, date, description), newest first,
     in the date bounds, optionally one category, plus an optional AND clause."""
     return conn.execute(
         "SELECT id, amount, category, date, description FROM expenses "
-        "WHERE " + _EXPENSE_SCOPE + " AND (? IS NULL OR category = ?)"
-        + extra_sql + " ORDER BY date DESC, id DESC",
+        "WHERE "
+        + _EXPENSE_SCOPE
+        + " AND (? IS NULL OR category = ?)"
+        + extra_sql
+        + " ORDER BY date DESC, id DESC",
         _scope_params(user_id, start_date, end_date)
         + (category, category)
         + tuple(extra_params),
@@ -912,8 +996,7 @@ def prune_description_vectors(user_id, conn=None):
         stale = sorted(stored - active)
         if stale:
             c.executemany(
-                "DELETE FROM description_vectors "
-                "WHERE user_id = ? AND text_key = ?",
+                "DELETE FROM description_vectors WHERE user_id = ? AND text_key = ?",
                 [(user_id, key) for key in stale],
             )
             if conn is None:
@@ -944,9 +1027,7 @@ def get_expenses_by_descriptions(
 
 def _like_pattern(word):
     """'%word%' with LIKE wildcards in word escaped (escape character \\)."""
-    escaped = (
-        word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    )
+    escaped = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
 
 
@@ -965,8 +1046,13 @@ def search_descriptions_like(
     conn = get_db()
     try:
         return _scoped_rows(
-            conn, user_id, start_date, end_date, category,
-            " AND (" + clause + ")", [_like_pattern(w) for w in words],
+            conn,
+            user_id,
+            start_date,
+            end_date,
+            category,
+            " AND (" + clause + ")",
+            [_like_pattern(w) for w in words],
         )
     finally:
         conn.close()
