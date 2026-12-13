@@ -117,9 +117,17 @@ Opening an expense that doesn't exist, or that belongs to someone else, returns 
 2. In the [Render Dashboard](https://dashboard.render.com), choose **New > Blueprint** and connect your fork.
 3. Review the plan and apply it.
 
-After that, every push to `main` redeploys the app.
+After that, a push to `main` should redeploy the app; if it doesn't, start a manual deploy.
 
-**Keeping data:** Render's free plan has no permanent storage. To keep data, switch to a paid plan, attach a persistent disk and set `SPENDLY_DB_PATH` to a file on that disk.
+**Keeping data:** the Blueprint uses Render's **free** plan, which has no persistent disk. The database lives at `data/spendly.db` inside the app (`SPENDLY_DB_PATH`, set by the Blueprint; the folder is created on start). That file is **erased on every restart, redeploy or spin-down**. The service spins down after about 15 minutes without traffic, so data can disappear after a quiet spell too. The free plan has no snapshots or backups, so keep your own copy of anything important. The first visit after a spin-down can take about a minute.
+
+To check a deploy:
+
+1. Deploy by hand from the Render Dashboard (**Manual Deploy**); a push to `main` may not trigger one.
+2. Register a test user, add an expense and send a chat message.
+3. Restart or redeploy (or leave the site idle for about 15 minutes), then open it again. It wakes up, the data is gone and only the demo user is left. That is expected on the free plan.
+
+If data must last, move to a paid Render plan, attach a persistent disk (for example at `/var/data`) and set `SPENDLY_DB_PATH=/var/data/spendly.db`.
 
 On any other host, start the app with gunicorn, where `PORT` is the port your host provides:
 

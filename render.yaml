@@ -3,7 +3,10 @@ services:
   - type: web
     name: spendly
     runtime: python
-    plan: free # no persistent disk: the SQLite data resets on restart or idle
+    # Free plan: no persistent disk, so the SQLite file under data/ is erased
+    # on every restart, redeploy or spin-down (after ~15 minutes without
+    # traffic). A paid plan with a disk is needed to keep data.
+    plan: free
     region: singapore # can't be changed after creation
     branch: main
     buildCommand: pip install -r requirements.txt
@@ -19,6 +22,9 @@ services:
       # Makes the app refuse to start if SPENDLY_SECRET_KEY is ever missing.
       - key: SPENDLY_ENV
         value: production
+      # A folder inside the app (created on start by get_db()); NOT persistent.
+      - key: SPENDLY_DB_PATH
+        value: data/spendly.db
       # Chatbot keys: set in the Render dashboard, never committed.
       - key: GROQ_API_KEY
         sync: false
