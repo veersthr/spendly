@@ -731,7 +731,7 @@ class TestChatMessageCard:
         login(client)
         response = post_json(client, "/chat/message", {"message": "How much?"})
         data = response.get_json()
-        # Step 13 adds the thread keys to the reply.
+        # Step 13 adds the thread keys to the reply. Step 14 adds messages_left.
         assert set(data) == {
             "reply",
             "action",
@@ -739,6 +739,7 @@ class TestChatMessageCard:
             "thread_url",
             "thread_title",
             "thread_delete_url",
+            "messages_left",
         }
         assert data["reply"] == "You spent ₹6,800.50." and data["action"] is None
 

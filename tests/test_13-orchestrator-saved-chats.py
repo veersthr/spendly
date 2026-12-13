@@ -31,6 +31,7 @@ REPLY_KEYS = {
     "thread_url",
     "thread_title",
     "thread_delete_url",
+    "messages_left",
 }
 
 

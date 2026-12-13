@@ -7,7 +7,8 @@
 {% endblock %}
 
 {% block content %}
-{% set disabled = '' if available else 'disabled' %}
+{% set limit_reached = available and messages_left == 0 %}
+{% set disabled = 'disabled' if (not available or limit_reached) else '' %}
 
 <section class="auth-section chat-section">
     <div class="auth-container chat-container">
@@ -46,6 +47,13 @@
                     <a href="{{ url_for('profile') }}">Your Expenses</a> page.
                 </div>
                 {% endif %}
+                {% if available %}
+                {# Shown at the limit, here or by main.js when the last message is used. #}
+                <div class="chat-notice" role="status" data-limit-notice
+                     {% if not limit_reached %}hidden{% endif %}>
+                    You've used today's {{ daily_limit }} messages. The limit resets tomorrow.
+                </div>
+                {% endif %}
 
                 <div class="chat-messages" data-chat-messages aria-live="polite">
                     {%- for m in messages -%}
@@ -66,14 +74,25 @@
 
                 <form class="chat-form" data-chat-form
                       data-chat-url="{{ url_for('chat_message') }}"
-                      data-thread-id="{{ thread.id if thread else '' }}">
+                      data-thread-id="{{ thread.id if thread else '' }}"
+                      data-message-max="{{ message_max }}"
+                      data-daily-limit="{{ daily_limit }}"
+                      {% if limit_reached %}data-limit-reached{% endif %}>
                     <label for="chat-input" class="chat-label">Ask about your spending</label>
                     <div class="chat-input-row">
                         <textarea id="chat-input" name="message" class="form-input chat-input"
                                   rows="2" placeholder="e.g. How much did I spend on Transport this week?"
+                                  maxlength="{{ message_max }}" aria-describedby="chat-counter"
                                   {{ disabled }}></textarea>
                         <button type="submit" class="btn-submit chat-send"
                                 {{ disabled }}>Send</button>
+                    </div>
+                    <div class="chat-meta">
+                        <span id="chat-counter" class="chat-counter"
+                              data-chat-counter>0 / {{ message_max }}</span>
+                        {% if available %}
+                        <span class="chat-left" aria-live="polite" data-messages-left>{{ messages_left }} of {{ daily_limit }} messages left today</span>
+                        {% endif %}
                     </div>
                 </form>
             </div>

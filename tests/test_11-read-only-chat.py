@@ -1076,7 +1076,7 @@ class TestChatMessageSuccess:
         response = post_message(client, {"message": "How much did I spend?"})
         assert response.status_code == 200
         data = response.get_json()
-        # Step 13 adds the thread keys to the reply.
+        # Step 13 adds the thread keys to the reply. Step 14 adds messages_left.
         assert set(data) == {
             "reply",
             "action",
@@ -1084,6 +1084,7 @@ class TestChatMessageSuccess:
             "thread_url",
             "thread_title",
             "thread_delete_url",
+            "messages_left",
         }
         assert data["reply"] == "spy reply ₹1.00" and data["action"] is None
 

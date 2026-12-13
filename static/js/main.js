@@ -31,11 +31,27 @@ if (chatForm) {
     const csrfMeta = document.querySelector('meta[name="csrf-token"]');
     const csrfToken = csrfMeta ? csrfMeta.content : "";
 
+    // Limits (Step 14): the server enforces them; this only helps the user.
+    // chat.html always renders both data attributes; the fallbacks only keep
+    // the counter readable if one were missing.
+    const messageMax = Number(chatForm.dataset.messageMax) || 500;
+    const dailyLimit = Number(chatForm.dataset.dailyLimit) || 0;
+    const chatCounter = chatForm.querySelector("[data-chat-counter]");
+    const messagesLeft = chatForm.querySelector("[data-messages-left]");
+    const limitNotice = document.querySelector("[data-limit-notice]");
+    // Set once the daily limit is reached, so setBusy(false) keeps the form off.
+    let limitReached = "limitReached" in chatForm.dataset;
+
     const chatErrors = {
         400: "Please type a question.",
         401: "Your session has ended. Please sign in again.",
         403: "Please reload the page and try again.",
-        413: "That message is too long. Please shorten it."
+        413: "That message is too long. Keep it under " + messageMax + " characters."
+    };
+    // 429 bodies say which limit was hit.
+    const limitErrors = {
+        daily_limit: "You've reached today's message limit.",
+        busy: "Please wait for the reply to your last message."
     };
     const actionErrors = {
         401: chatErrors[401],
@@ -163,8 +179,33 @@ if (chatForm) {
     }
 
     function setBusy(busy) {
-        chatInput.disabled = busy;
-        chatSend.disabled = busy;
+        chatInput.disabled = busy || limitReached;
+        chatSend.disabled = busy || limitReached;
+    }
+
+    function updateCounter() {
+        if (!chatCounter) {
+            return;
+        }
+        // UTF-16 units, like maxlength; the server counts characters, so an
+        // emoji-heavy message is stopped here slightly early, never late.
+        const length = chatInput.value.length;
+        chatCounter.textContent = length + " / " + messageMax;
+        chatCounter.classList.toggle("chat-counter--near", length >= messageMax * 0.9);
+    }
+
+    function showMessagesLeft(left) {
+        if (messagesLeft) {
+            messagesLeft.textContent =
+                left + " of " + dailyLimit + " messages left today";
+        }
+        if (left <= 0) {
+            limitReached = true;
+            setBusy(false);
+            if (limitNotice) {
+                limitNotice.hidden = false;
+            }
+        }
     }
 
     // Saved chats (Step 13): the open thread's id lives on the form.
@@ -302,6 +343,7 @@ if (chatForm) {
 
         addBubble("user", message);
         chatInput.value = "";
+        updateCounter();
         setBusy(true);
         const pending = addBubble("assistant", "Thinking…");
         pending.classList.add("chat-bubble--pending");
@@ -317,6 +359,16 @@ if (chatForm) {
             body: JSON.stringify({ message: message, thread_id: currentThreadId() })
         })
             .then(function (response) {
+                if (response.status === 429) {
+                    return response.json().catch(function () {
+                        return {};
+                    }).then(function (body) {
+                        showError(limitErrors[body.error] || limitErrors.daily_limit);
+                        if (body.error !== "busy") {
+                            showMessagesLeft(0);
+                        }
+                    });
+                }
                 if (!response.ok) {
                     showError(chatErrors[response.status] || chatUnavailable);
                     return;
@@ -325,6 +377,9 @@ if (chatForm) {
                     pending.classList.remove("chat-bubble--pending");
                     pending.textContent = data.reply;
                     noteThread(data);
+                    if (typeof data.messages_left === "number") {
+                        showMessagesLeft(data.messages_left);
+                    }
                     if (data.action) {
                         renderActionCard(data.action);
                     }
@@ -348,9 +403,12 @@ if (chatForm) {
         }
     });
 
+    chatInput.addEventListener("input", updateCounter);
+
     document.querySelectorAll("[data-chat-example]").forEach(function (button) {
         button.addEventListener("click", function () {
             chatInput.value = button.textContent.trim();
+            updateCounter();
             chatInput.focus();
         });
     });
