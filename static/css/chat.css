@@ -133,6 +133,33 @@
     font-weight: 500;
 }
 
+/* Limits (Step 14): character counter and messages left today */
+.chat-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-top: 0.4rem;
+    color: var(--ink-muted);
+    font-size: 0.8rem;
+}
+
+.chat-counter {
+    font-variant-numeric: tabular-nums;
+}
+
+.chat-left {
+    text-align: right;
+}
+
+.chat-notice[hidden] {
+    display: none;
+}
+
+.chat-counter--near {
+    color: var(--accent-2);
+    font-weight: 500;
+}
+
 /* Conversation */
 .chat-messages {
     display: flex;

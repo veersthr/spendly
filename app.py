@@ -22,10 +22,42 @@ from werkzeug.security import check_password_hash
 # at import time. A missing file is fine, and real env vars are never overridden.
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
+
+def is_production():
+    """True when SPENDLY_ENV is production (any case, spaces ignored)."""
+    return os.environ.get("SPENDLY_ENV", "").strip().lower() == "production"
+
+
+# LangSmith settings that keep chat text and run metadata (which includes the
+# numeric user id) out of traces. LangSmith accepts only the exact value "true".
+TRACE_HIDE_VARS = (
+    "LANGSMITH_HIDE_INPUTS",
+    "LANGSMITH_HIDE_OUTPUTS",
+    "LANGSMITH_HIDE_METADATA",
+)
+
+
+def hide_trace_data():
+    """In production, hide trace inputs, outputs and metadata by default.
+
+    A non-blank value set in the environment or .env wins; a blank one (as
+    copied from .env.example) counts as unset.
+    """
+    if is_production():
+        for name in TRACE_HIDE_VARS:
+            if not os.environ.get(name, "").strip():
+                os.environ[name] = "true"
+
+
+# Run before any project import: LangSmith reads these settings once per
+# process, so nothing may load it before they are set.
+hide_trace_data()
+
 import database.db as db  # noqa: E402  (confirm outcome constants)
 from database.db import (  # noqa: E402
     add_chat_exchange,
     cancel_pending_action,
+    claim_chat_message,
     confirm_pending_action,
     create_chat_thread,
     create_expense,
@@ -36,6 +68,7 @@ from database.db import (  # noqa: E402
     get_chat_messages,
     get_chat_thread,
     get_chat_threads,
+    get_chat_usage,
     get_db,
     get_expense_by_id,
     get_expense_summary,
@@ -44,6 +77,7 @@ from database.db import (  # noqa: E402
     get_user_by_id,
     get_user_expenses,
     init_db,
+    release_chat_message,
     seed_db,
     update_expense,
 )
@@ -69,7 +103,7 @@ app = Flask(__name__)
 # With SPENDLY_ENV=production the app refuses to start without a real key,
 # because anyone who knows the fallback could forge a login session.
 _secret_key = os.environ.get("SPENDLY_SECRET_KEY", "").strip()
-if not _secret_key and os.environ.get("SPENDLY_ENV") == "production":
+if not _secret_key and is_production():
     raise RuntimeError("SPENDLY_SECRET_KEY must be set when SPENDLY_ENV=production.")
 app.secret_key = _secret_key or "dev-only-insecure-key"
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
@@ -641,6 +675,11 @@ def prepared_card(action_id, user_id):
     return build_action_card(row)
 
 
+def messages_left(user_id, limit, today):
+    """Chat messages user_id may still send on today (ISO date), never below 0."""
+    return max(0, limit - get_chat_usage(user_id, today))
+
+
 @app.route("/chat")
 def chat():
     user = current_user()
@@ -656,12 +695,16 @@ def chat():
     threads = build_thread_list(
         get_chat_threads(user["id"], THREAD_LIST_LIMIT), thread_id
     )
+    limit = chatbot.daily_limit()
     return render_template(
         "chat.html",
         available=chatbot.is_available(),
         threads=threads,
         thread=thread,
         messages=messages,
+        message_max=chatbot.MESSAGE_MAX,
+        daily_limit=limit,
+        messages_left=messages_left(user["id"], limit, date.today().isoformat()),
     )
 
 
@@ -675,6 +718,8 @@ def chat_message():
     if not isinstance(message, str) or not message.strip():
         abort(400)
     message = message.strip()
+    if len(message) > chatbot.MESSAGE_MAX:
+        abort_json(413, error="too_long", limit=chatbot.MESSAGE_MAX)
     # The user id always comes from the session, never from the request body.
     uid = user["id"]
     thread_id = parse_thread_id(data)
@@ -685,7 +730,34 @@ def chat_message():
             abort(404)
     if not chatbot.is_available():
         abort(503)
+    # Counted only once every cheap check has passed, and before the model is
+    # called: a reply that then fails still counts (it may have used quota).
+    # The claim also locks the user until this request ends.
+    today = date.today().isoformat()  # one date for the claim and the reply
+    limit = claim_or_abort(uid, today)
+    try:
+        return answer_chat_message(uid, message, thread, thread_id, today, limit)
+    finally:
+        release_chat_message(uid, today)
 
+
+def claim_or_abort(user_id, today):
+    """Count one chat message for user_id today and return the daily limit.
+
+    429 {"error": "daily_limit"} at the limit, 429 {"error": "busy"} while
+    the user's previous message is still waiting for its reply.
+    """
+    limit = chatbot.daily_limit()
+    outcome = claim_chat_message(user_id, today, limit)
+    if outcome == db.CHAT_LIMIT:
+        abort_json(429, error="daily_limit", limit=limit)
+    if outcome == db.CHAT_BUSY:
+        abort_json(429, error="busy")
+    return limit
+
+
+def answer_chat_message(uid, message, thread, thread_id, today, limit):
+    """Ask the model, save the exchange and build the JSON reply."""
     created = thread is None
     if created:
         title, history = make_thread_title(message), []
@@ -711,6 +783,7 @@ def chat_message():
     return jsonify(
         reply=result["reply"],
         action=prepared_card(result.get("action_id"), uid),
+        messages_left=messages_left(uid, limit, today),
         **thread_payload(thread_id, title),
     )
 

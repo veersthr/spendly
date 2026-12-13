@@ -124,6 +124,25 @@ def init_db():
                 created_at TEXT DEFAULT (datetime('now'))
             )
             """)
+        # Chat messages sent per user per day (Step 14). Kept apart from
+        # chat_messages, so deleting a thread doesn't give messages back and
+        # a request whose model call failed still counts. busy_until marks a
+        # message still waiting for its reply (one at a time per user).
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS chat_usage (
+                user_id    INTEGER NOT NULL
+                           REFERENCES users(id) ON DELETE CASCADE,
+                day        TEXT NOT NULL,
+                count      INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
+                busy_until TEXT,
+                PRIMARY KEY (user_id, day)
+            )
+            """)
+        usage_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(chat_usage)")
+        }
+        if "busy_until" not in usage_columns:
+            conn.execute("ALTER TABLE chat_usage ADD COLUMN busy_until TEXT")
         conn.commit()
     finally:
         conn.close()
@@ -408,12 +427,24 @@ def _apply_action(conn, action, user_id, expense_id, new):
     Returns the expense id, or None if no row matched (the target changed).
     """
     if action == "add":
-        return create_expense(user_id, new["amount"], new["category"],
-                              new["date"], new["description"], conn=conn)
+        return create_expense(
+            user_id,
+            new["amount"],
+            new["category"],
+            new["date"],
+            new["description"],
+            conn=conn,
+        )
     if action == "edit":
-        changed = update_expense(expense_id, user_id, new["amount"],
-                                 new["category"], new["date"],
-                                 new["description"], conn=conn)
+        changed = update_expense(
+            expense_id,
+            user_id,
+            new["amount"],
+            new["category"],
+            new["date"],
+            new["description"],
+            conn=conn,
+        )
     elif action == "delete":
         changed = delete_expense(expense_id, user_id, conn=conn)
     elif action == "restore":
@@ -506,7 +537,9 @@ def confirm_pending_action(action_id, user_id, today):
         )
         conn.execute("COMMIT")
         return ConfirmResult(
-            CONFIRMED, expense_id, action=action,
+            CONFIRMED,
+            expense_id,
+            action=action,
             values=old if action == "delete" else new,
         )
     except Exception:
@@ -515,6 +548,57 @@ def confirm_pending_action(action_id, user_id, today):
         raise
     finally:
         conn.close()
+
+
+# Chat daily limit (Step 14). claim_chat_message() outcomes:
+CHAT_CLAIMED = "claimed"  # counted; the user's message may go to the model
+CHAT_LIMIT = "limit"  # the user already sent `limit` messages that day
+CHAT_BUSY = "busy"  # the user's previous message is still waiting for a reply
+# A claim holds the user's lock until release_chat_message(), or at most this
+# long, so a worker that died mid-request can't lock the user out for good.
+CHAT_BUSY_SECONDS = 120
+
+
+def claim_chat_message(user_id, day, limit):
+    """Count one chat message for user_id on day (ISO date) and lock the user.
+
+    Returns CHAT_CLAIMED, CHAT_LIMIT (also for a limit of 0 or less) or
+    CHAT_BUSY. The count and the lock are taken in one statement, so two
+    requests at once can never both take the last message, and one user
+    can't have several replies running at the same time. Call
+    release_chat_message() when the request ends.
+    """
+    if limit <= 0:
+        return CHAT_LIMIT
+    rowcount, _ = _write(
+        "INSERT INTO chat_usage (user_id, day, count, busy_until) "
+        "VALUES (?, ?, 1, datetime('now', ?)) "
+        "ON CONFLICT (user_id, day) DO UPDATE SET "
+        "count = count + 1, busy_until = excluded.busy_until "
+        "WHERE count < ? "
+        "AND (busy_until IS NULL OR busy_until <= datetime('now'))",
+        (user_id, day, f"+{CHAT_BUSY_SECONDS} seconds", limit),
+    )
+    if rowcount == 1:
+        return CHAT_CLAIMED
+    return CHAT_LIMIT if get_chat_usage(user_id, day) >= limit else CHAT_BUSY
+
+
+def release_chat_message(user_id, day):
+    """Unlock user_id after the message claimed on day has been answered."""
+    _write(
+        "UPDATE chat_usage SET busy_until = NULL WHERE user_id = ? AND day = ?",
+        (user_id, day),
+    )
+
+
+def get_chat_usage(user_id, day):
+    """How many chat messages user_id sent on day (ISO date); 0 if none."""
+    row = _read_one(
+        "SELECT count FROM chat_usage WHERE user_id = ? AND day = ?",
+        (user_id, day),
+    )
+    return row["count"] if row else 0
 
 
 # Chat threads and messages (Step 13). Every query is scoped to the owner:
@@ -569,7 +653,8 @@ def get_chat_messages(thread_id, user_id, limit=None):
             ).fetchall()
         return conn.execute(
             "SELECT role, content, created_at FROM ("
-            + base + " ORDER BY m.id DESC LIMIT ?) ORDER BY id",
+            + base
+            + " ORDER BY m.id DESC LIMIT ?) ORDER BY id",
             (thread_id, user_id, limit),
         ).fetchall()
     finally:
@@ -596,8 +681,7 @@ def add_chat_exchange(thread_id, user_id, user_text, reply):
             conn.execute("ROLLBACK")
             return False
         conn.executemany(
-            "INSERT INTO chat_messages (thread_id, role, content) "
-            "VALUES (?, ?, ?)",
+            "INSERT INTO chat_messages (thread_id, role, content) " "VALUES (?, ?, ?)",
             [(thread_id, "user", user_text), (thread_id, "assistant", reply)],
         )
         conn.execute("COMMIT")
