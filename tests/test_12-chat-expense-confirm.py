@@ -561,6 +561,7 @@ class TestToolSafety:
         assert [t.name for t in chat_tools.TOOLS] == [
             "get_period_total",
             "list_expenses",
+            "search_expenses",  # Step 15, read-only
         ]
 
     def test_prepare_tools_never_change_expenses(self):

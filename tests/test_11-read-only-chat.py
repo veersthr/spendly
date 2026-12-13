@@ -385,7 +385,8 @@ class TestToolSchema:
 
     def test_tools_list_contains_both_tools(self):
         names = {t.name for t in chat_tools.TOOLS}
-        assert names == {"get_period_total", "list_expenses"}
+        # Step 15 adds the read-only search_expenses.
+        assert names == {"get_period_total", "list_expenses", "search_expenses"}
 
 
 class TestToolUserIdRequired:

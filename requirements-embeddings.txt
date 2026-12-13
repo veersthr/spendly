@@ -1,0 +1,8 @@
+# Search by meaning (Step 15): local development only. Online and in CI the
+# app searches with SQL LIKE and needs none of these.
+#   pip install -r requirements-embeddings.txt
+# sentence-transformers also installs torch (a large download). The model
+# (about 470 MB) downloads on the first chat search.
+-r requirements.txt
+numpy==2.5.5
+sentence-transformers==6.3.0

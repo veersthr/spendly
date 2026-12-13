@@ -14,6 +14,8 @@ without GROQ_API_KEY and importing the app must work without a key.
 """
 
 import logging
+import re
+from decimal import Decimal, InvalidOperation
 from typing import Literal, Optional
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -29,7 +31,11 @@ from database.db import cancel_pending_action
 logger = logging.getLogger(__name__)
 
 MODEL_NAME = "openai/gpt-oss-20b"
-RECURSION_LIMIT = 8
+# Graph steps per message. 10 fits the longest RAG turn of Step 15: router,
+# then agent/tools three times (search, rewrite, refused third search), then
+# the final reply. The Expense agent's usual turn (router, list, prepare,
+# finish) needs 6; the extra room also lets it ask one more lookup.
+RECURSION_LIMIT = 10
 # Earlier turns shown to the router beside the new message.
 ROUTER_CONTEXT = 4
 
@@ -89,6 +95,12 @@ def build_system_prompt(today):
         "the tool. Use start_date/end_date only for other ranges, such as a "
         "specific month.",
         "- If a tool finds no expenses, say so plainly.",
+        "- For spending on a kind of thing that is not a category (for "
+        "example snacks, chai, petrol or movies), use search_expenses with "
+        "the user's words. In the reply, name the descriptions it counted and "
+        "repeat its total exactly. If it finds nothing, search once more with "
+        "concrete item words in English and Hinglish; if that also finds "
+        "nothing, say nothing was found and give no amount.",
         HISTORY_RULE,
         "- You only answer questions; you do not add, edit or delete "
         "expenses. If the user wants a change, tell them to ask for it "
@@ -247,7 +259,9 @@ def build_graph(model, router=None):
     router(messages) -> "rag" | "expense", where messages are the recent
     turns with the new message last. None always picks the RAG agent.
     """
-    rag_model = model.bind_tools(TOOLS)
+    # One tool call at a time, so search_expenses can count this turn's
+    # earlier searches (at most one rewrite, Step 15).
+    rag_model = model.bind_tools(TOOLS, parallel_tool_calls=False)
     expense_model = model.bind_tools(EXPENSE_TOOLS, parallel_tool_calls=False)
 
     def orchestrator(state):
@@ -383,6 +397,67 @@ def _turn_totals(messages):
     return "\n\n".join(reversed(found))
 
 
+# A rupee amount as the model or a tool writes it: ₹1,250.00, ₹ 1,00,000,
+# Rs. 250, INR 99, 250 rupees, 250 rs.
+_NUMBER = r"(\d[\d,]*(?:\.\d+)?)"
+_AMOUNT_RE = re.compile(
+    r"(?:₹|\b(?:rs\.?|inr)(?![a-z]))\s?" + _NUMBER
+    + r"|" + _NUMBER + r"\s?(?:rupees?\b|rs\b)",
+    re.I,
+)
+# Longer numbers are not real amounts (MAX_AMOUNT is ₹1 crore).
+_MAX_DIGITS = 15
+UNCHECKED_REPLY = "I couldn't check those numbers. Please ask again."
+_UNREADABLE = "unreadable"  # never matches an allowed amount
+
+
+def _amounts(text):
+    """The rupee amounts in text, as Decimals rounded to paise, so ₹1,250,
+    ₹1,250.00, Rs 1250 and 1,250 rupees are equal whatever the grouping.
+    An amount that can't be read is returned as _UNREADABLE."""
+    found = set()
+    for prefixed, suffixed in _AMOUNT_RE.findall(text or ""):
+        raw = (prefixed or suffixed).replace(",", "")
+        digits = raw.split(".")[0]
+        try:
+            if len(digits) > _MAX_DIGITS:
+                raise InvalidOperation
+            found.add(Decimal(raw).quantize(Decimal("0.01")))
+        except InvalidOperation:
+            found.add(_UNREADABLE)
+    return found
+
+
+def _turn_tool_texts(messages):
+    """Texts of the ToolMessages since the newest HumanMessage, oldest first."""
+    found = []
+    for msg in reversed(messages):
+        if isinstance(msg, HumanMessage):
+            break
+        if isinstance(msg, ToolMessage):
+            found.append(msg.text.strip())
+    return list(reversed(found))
+
+
+def checked_reply(reply, messages, user_message, user_id=None, history=None):
+    """reply if every rupee amount in it appears in this turn's tool results,
+    in the user's message or in the history sent to the model; otherwise the
+    tool results themselves (Step 15).
+
+    The model writes the words, but the numbers must come from the tools (or
+    from what the user and the assistant already said in this chat).
+    """
+    tool_texts = _turn_tool_texts(messages)
+    seen = [*tool_texts, user_message, *(m.text for m in _history_messages(history))]
+    allowed = _amounts("\n".join(seen)) - {_UNREADABLE}
+    if _amounts(reply) <= allowed:
+        return reply
+    logger.warning("Reply amount not in tool results for user %s", user_id)
+    if not tool_texts:
+        return UNCHECKED_REPLY
+    return "Here is what I found:\n\n" + "\n\n".join(tool_texts)
+
+
 def run(message, user_id, today, history=None, thread_id=None):
     """{"reply": str, "action_id": int | None} for one message from user_id.
 
@@ -414,6 +489,12 @@ def run(message, user_id, today, history=None, thread_id=None):
         if isinstance(msg, AIMessage):
             text = msg.text.strip()
             if text:
+                # Only the RAG agent reports amounts; the Expense agent's
+                # questions quote the user's own expenses back.
+                if result.get("route") != "expense":
+                    text = checked_reply(
+                        text, result["messages"], message, user_id, history
+                    )
                 return {"reply": text, "action_id": None}
             break
     raise RuntimeError("The model returned no reply.")
