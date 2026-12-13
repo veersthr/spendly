@@ -66,3 +66,61 @@ def no_real_router(monkeypatch):
 
     monkeypatch.setattr(chat_graph, "_make_router", lambda: (lambda messages: "rag"))
     monkeypatch.setattr(chat_graph, "_graph", None)
+
+
+@pytest.fixture(autouse=True)
+def search_like_backend(monkeypatch):
+    """Tests search with SQL LIKE unless they ask for fake_embedder (Step 15):
+    no test downloads a model or needs sentence_transformers."""
+    import chatbot.search as search
+
+    monkeypatch.setenv("SPENDLY_SEARCH_BACKEND", "like")
+    search.set_embedder(None)
+    yield
+    search.set_embedder(None)
+
+
+# Words the fake embedder knows, grouped by meaning. A text's vector counts
+# how many of its words fall in each group, so "snacks", "nashta", "tea",
+# "samosa" and "chips" point the same way and "uber" does not.
+FAKE_CONCEPTS = {
+    "snack": {"snack", "snacks", "nashta", "nashte", "tea", "chai", "samosa",
+              "chips", "biscuit", "biscuits", "namkeen", "pakoda"},
+    "travel": {"uber", "ola", "auto", "cab", "taxi", "petrol", "metro",
+               "bus", "travel", "office"},
+    "bills": {"electricity", "bill", "bills", "rent", "wifi", "recharge"},
+    "fun": {"movie", "movies", "netflix", "concert"},
+}
+
+
+def fake_embed(texts):
+    """Deterministic small vectors for a list of texts (needs numpy)."""
+    import re
+
+    import numpy as np
+
+    names = list(FAKE_CONCEPTS)
+    rows = []
+    for text in texts:
+        vec = np.zeros(len(names) + 1, dtype=np.float32)
+        for word in re.findall(r"[a-z]+", text.lower()):
+            for i, name in enumerate(names):
+                if word in FAKE_CONCEPTS[name]:
+                    vec[i] += 1
+        if not vec.any():
+            vec[-1] = 1  # unknown words: their own direction
+        rows.append(vec)
+    return np.vstack(rows)
+
+
+@pytest.fixture
+def fake_embedder(monkeypatch):
+    """Switch search to the embeddings backend with fake_embed; skipped when
+    numpy is not installed (it is only in requirements-embeddings.txt)."""
+    pytest.importorskip("numpy")
+    import chatbot.search as search
+
+    monkeypatch.setenv("SPENDLY_SEARCH_BACKEND", "embeddings")
+    search.set_embedder(fake_embed, name="fake")
+    yield fake_embed
+    search.set_embedder(None)

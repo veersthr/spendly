@@ -571,7 +571,7 @@ def history(n):
 
 class TestGraphHistory:
     def test_model_sees_system_history_and_new_message(self, app, monkeypatch):
-        model = recording_model(AIMessage(content="Last month you spent ₹1.00."))
+        model = recording_model(AIMessage(content="Last month you spent less."))
         use_graph(monkeypatch, model, RecordingRouter("rag"))
         result = chatbot.answer(
             "And last month?",
@@ -581,7 +581,7 @@ class TestGraphHistory:
                 {"role": "assistant", "content": "₹6,800.50"},
             ],
         )
-        assert result["reply"] == "Last month you spent ₹1.00."
+        assert result["reply"] == "Last month you spent less."
         sent = model.calls[0]
         assert isinstance(sent[0], SystemMessage)
         assert [type(m) for m in sent[1:]] == [HumanMessage, AIMessage, HumanMessage]
@@ -798,6 +798,7 @@ class TestPromptsAndSchemas:
         assert [t.name for t in chat_tools.TOOLS] == [
             "get_period_total",
             "list_expenses",
+            "search_expenses",  # Step 15, read-only
         ]
 
     @pytest.mark.parametrize(

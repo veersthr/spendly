@@ -18,6 +18,15 @@ def parse_iso(value):
 _parse_iso = parse_iso  # older name, kept so existing imports keep working
 
 
+def normalize_description(text):
+    """The key one description is stored and searched under (Step 15).
+
+    Lower-case, trimmed, runs of whitespace collapsed to one space; None or
+    blank gives "". "Tea", " tea " and "TEA" share one key.
+    """
+    return re.sub(r"\s+", " ", (text or "").strip().lower())
+
+
 EXPENSE_CATEGORIES = [
     "Food",
     "Transport",

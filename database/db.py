@@ -1,12 +1,13 @@
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import date
 from typing import NamedTuple, Optional
 
 from werkzeug.security import generate_password_hash
 
-from validation import validate_expense_form
+from validation import normalize_description, validate_expense_form
 
 # SPENDLY_DB_PATH points the database at a persistent volume in production;
 # locally it falls back to expense_tracker.db in the project root.
@@ -143,6 +144,20 @@ def init_db():
         }
         if "busy_until" not in usage_columns:
             conn.execute("ALTER TABLE chat_usage ADD COLUMN busy_until TEXT")
+        # One embedding per distinct active description per user (Step 15).
+        # text_key is normalize_description(description); vector holds
+        # float32 bytes written and read by chatbot/search.py.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS description_vectors (
+                user_id    INTEGER NOT NULL
+                           REFERENCES users(id) ON DELETE CASCADE,
+                text_key   TEXT NOT NULL,
+                model      TEXT NOT NULL,
+                vector     BLOB NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (user_id, text_key, model)
+            )
+            """)
         conn.commit()
     finally:
         conn.close()
@@ -263,6 +278,8 @@ def update_expense(
         (amount, category, date, description, expense_id, user_id),
         conn,
     )
+    if rowcount:
+        prune_description_vectors(user_id, conn=conn)
     return rowcount
 
 
@@ -280,6 +297,8 @@ def delete_expense(expense_id, user_id, conn=None):
         (expense_id, user_id),
         conn,
     )
+    if rowcount:
+        prune_description_vectors(user_id, conn=conn)
     return rowcount
 
 
@@ -317,6 +336,8 @@ def restore_expense(expense_id, user_id, conn=None):
         (expense_id, user_id),
         conn,
     )
+    if rowcount:
+        prune_description_vectors(user_id, conn=conn)
     return rowcount
 
 
@@ -787,6 +808,166 @@ def get_category_totals(user_id, start_date=None, end_date=None):
             # same five parameters are bound twice, in order.
             params + params,
         ).fetchall()
+    finally:
+        conn.close()
+
+
+# Search by meaning (Step 15). The vectors are bytes here; chatbot/search.py
+# encodes and compares them. Descriptions are matched on their
+# normalize_description() key, computed in Python because SQLite's lower()
+# only folds ASCII letters.
+#
+# update_expense() / delete_expense() / restore_expense() prune vectors right
+# after their change. With conn= that is one transaction; without it the
+# change has already committed, so a crash in between can leave a stale
+# vector. That is harmless: chatbot/search.py prunes again before searching.
+@contextmanager
+def _connection(conn=None):
+    """conn itself (the caller commits and closes), or a fresh connection
+    that is closed afterwards."""
+    if conn is not None:
+        yield conn
+        return
+    own = get_db()
+    try:
+        yield own
+    finally:
+        own.close()
+
+
+def _scoped_rows(conn, user_id, start_date, end_date, category, extra_sql="",
+                 extra_params=()):
+    """Active rows (id, amount, category, date, description), newest first,
+    in the date bounds, optionally one category, plus an optional AND clause."""
+    return conn.execute(
+        "SELECT id, amount, category, date, description FROM expenses "
+        "WHERE " + _EXPENSE_SCOPE + " AND (? IS NULL OR category = ?)"
+        + extra_sql + " ORDER BY date DESC, id DESC",
+        _scope_params(user_id, start_date, end_date)
+        + (category, category)
+        + tuple(extra_params),
+    ).fetchall()
+
+
+def get_active_descriptions(user_id, conn=None):
+    """Set of normalised keys of user_id's active, non-empty descriptions."""
+    with _connection(conn) as c:
+        rows = c.execute(
+            "SELECT DISTINCT description FROM expenses "
+            "WHERE user_id = ? AND deleted_at IS NULL "
+            "AND description IS NOT NULL AND TRIM(description) != ''",
+            (user_id,),
+        ).fetchall()
+    keys = {normalize_description(r["description"]) for r in rows}
+    keys.discard("")
+    return keys
+
+
+def get_description_vectors(user_id, model, conn=None):
+    """[(text_key, vector_bytes)] stored for user_id and model."""
+    with _connection(conn) as c:
+        rows = c.execute(
+            "SELECT text_key, vector FROM description_vectors "
+            "WHERE user_id = ? AND model = ? ORDER BY text_key",
+            (user_id, model),
+        ).fetchall()
+    return [(r["text_key"], bytes(r["vector"])) for r in rows]
+
+
+def save_description_vectors(user_id, model, items):
+    """Store [(text_key, vector_bytes)] for user_id and model, in one
+    transaction. An existing row for the same key and model is replaced."""
+    items = list(items)
+    if not items:
+        return
+    conn = get_db()
+    try:
+        conn.executemany(
+            "INSERT OR REPLACE INTO description_vectors "
+            "(user_id, text_key, model, vector) VALUES (?, ?, ?, ?)",
+            [(user_id, key, model, vector) for key, vector in items],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def prune_description_vectors(user_id, conn=None):
+    """Delete user_id's vectors whose key no longer belongs to an active
+    expense (any model). Returns the number of rows deleted.
+
+    With conn it joins the caller's transaction (confirm_pending_action);
+    without it, it commits on its own connection.
+    """
+    with _connection(conn) as c:
+        active = get_active_descriptions(user_id, conn=c)
+        stored = {
+            r["text_key"]
+            for r in c.execute(
+                "SELECT DISTINCT text_key FROM description_vectors "
+                "WHERE user_id = ?",
+                (user_id,),
+            )
+        }
+        stale = sorted(stored - active)
+        if stale:
+            c.executemany(
+                "DELETE FROM description_vectors "
+                "WHERE user_id = ? AND text_key = ?",
+                [(user_id, key) for key in stale],
+            )
+            if conn is None:
+                c.commit()
+        return len(stale)
+
+
+def get_expenses_by_descriptions(
+    user_id, text_keys, start_date=None, end_date=None, category=None
+):
+    """Active rows (id, amount, category, date, description), newest first,
+    whose normalised description is in text_keys; optional inclusive date
+    bounds and category. An empty text_keys returns [] without a query.
+
+    The key match runs in Python, not as SQL IN (...): the keys come from
+    normalize_description(), which SQLite's ASCII-only lower() can't repeat
+    for Hindi or accented text. The SQL still narrows the rows by user,
+    deleted_at, dates and category, so the cost grows with the user's rows
+    in that range, which is small for a personal tracker.
+    """
+    keys = set(text_keys or ())
+    if not keys:
+        return []
+    with _connection() as conn:
+        rows = _scoped_rows(conn, user_id, start_date, end_date, category)
+    return [r for r in rows if normalize_description(r["description"]) in keys]
+
+
+def _like_pattern(word):
+    """'%word%' with LIKE wildcards in word escaped (escape character \\)."""
+    escaped = (
+        word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    )
+    return f"%{escaped}%"
+
+
+def search_descriptions_like(
+    user_id, words, start_date=None, end_date=None, category=None
+):
+    """Active rows whose description contains any of words (case-insensitive
+    for ASCII), newest first; optional inclusive date bounds and category.
+    Wildcards in words are literal. Empty words returns [] without a query."""
+    words = [w for w in (words or ()) if w]
+    if not words:
+        return []
+    # One fixed clause per word; only the count shapes the SQL, every value
+    # is bound through a ? placeholder.
+    clause = " OR ".join(["description LIKE ? ESCAPE '\\'"] * len(words))
+    conn = get_db()
+    try:
+        return _scoped_rows(
+            conn, user_id, start_date, end_date, category,
+            " AND (" + clause + ")", [_like_pattern(w) for w in words],
+        )
     finally:
         conn.close()
 
