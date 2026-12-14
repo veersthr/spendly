@@ -309,10 +309,8 @@ class TestLikeBackendAndLimits:
         assert search.words_for_like("") == []
 
     def test_at_most_ten_words(self):
-        many = (
-            "apple banana cherry grape lemon mango melon olive "
-            "peach pear plum quince raisin tomato"
-        )  # 14 distinct words
+        many = ("apple banana cherry grape lemon mango melon olive "
+                "peach pear plum quince raisin tomato")  # 14 distinct words
         words = search.words_for_like(many)
         assert len(words) == search.MAX_WORDS == 10
         assert words == many.split()[:10]
@@ -442,12 +440,8 @@ def _messages(tool_text, user_text="question"):
 class TestAmountCheck:
     @pytest.mark.parametrize(
         "reply",
-        [
-            "You spent Rs 9,999.",
-            "That was INR 9999.",
-            "About 9999 rupees.",
-            "Roughly 9,999 rs in all.",
-        ],
+        ["You spent Rs 9,999.", "That was INR 9999.", "About 9999 rupees.",
+         "Roughly 9,999 rs in all."],
     )
     def test_rs_inr_and_rupees_are_checked_too(self, reply):
         msgs = _messages("Total: ₹1,250.00 (3 expenses)")
@@ -475,10 +469,9 @@ class TestAmountCheck:
             {"role": "assistant", "content": "You spent ₹6,800.50."},
         ]
         reply = "Last month was ₹500.00, less than this month's ₹6,800.50."
-        assert (
-            chat_graph.checked_reply(reply, msgs, "And last month?", history=history)
-            == reply
-        )
+        assert chat_graph.checked_reply(
+            reply, msgs, "And last month?", history=history
+        ) == reply
 
     def test_expense_agent_reply_is_not_checked(self, app, monkeypatch):
         model = fake_model(AIMessage(content="Which one: the ₹450 lunch?"))
@@ -747,9 +740,7 @@ class TestSoftDeleteAndFilters:
         db.delete_expense(ids["samosa"], uid)
         assert db.search_descriptions_like(uid, ["samosa"]) == []
         out = search_tool(uid, "tea samosa chips")
-        counted = next(
-            l for l in out.splitlines() if l.startswith("Counted descriptions:")
-        )
+        counted = next(l for l in out.splitlines() if l.startswith("Counted descriptions:"))
         assert "samosa" not in counted
         assert f"Total: {format_inr(50)} (2 expenses)" in out
 
