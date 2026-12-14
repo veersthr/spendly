@@ -11,7 +11,7 @@ services:
     branch: main
     buildCommand: pip install -r requirements.txt
     # One worker: several would race to seed the demo user at startup.
-    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 4
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /
     autoDeployTrigger: commit
     envVars:

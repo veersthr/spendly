@@ -1,6 +1,6 @@
 # Spendly
 
-A lightweight personal expense tracker built with Flask and SQLite. Record what you spend, see where it goes, and filter by date. All amounts are in Indian Rupees (₹).
+A lightweight personal expense tracker built with FastAPI and SQLite. Record what you spend, see where it goes, and filter by date. All amounts are in Indian Rupees (₹).
 
 **Live demo:** https://spendly-lj23.onrender.com
 
@@ -22,11 +22,11 @@ The Analytics page is a "coming soon" placeholder for now.
 
 | Part | Built with |
 |---|---|
-| Backend | Python, Flask 3.1 |
+| Backend | Python, FastAPI |
 | Database | SQLite, using Python's built-in `sqlite3` (no ORM) |
 | Frontend | Jinja2 templates, plain CSS and vanilla JavaScript |
-| Tests | pytest, pytest-flask |
-| Production server | gunicorn |
+| Tests | pytest |
+| Production server | uvicorn |
 
 ## Getting started
 
@@ -129,13 +129,13 @@ To check a deploy:
 
 If data must last, move to a paid Render plan, attach a persistent disk (for example at `/var/data`) and set `SPENDLY_DB_PATH=/var/data/spendly.db`.
 
-On any other host, start the app with gunicorn, where `PORT` is the port your host provides:
+On any other host, start the app with uvicorn, where `PORT` is the port your host provides:
 
 ```bash
-gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 4
+uvicorn app:app --host 0.0.0.0 --port $PORT --workers 1
 ```
 
-Don't use `python app.py` in production, because it turns on Flask's debugger. Keep to one worker: with several, they can clash while creating the demo user on first start.
+Don't use `python app.py` in production, because `FLASK_DEBUG=1` there turns on auto-reload. Keep to one worker: with several, they can clash while creating the demo user on first start.
 
 ## Known limitations
 
