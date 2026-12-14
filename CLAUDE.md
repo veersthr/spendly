@@ -2,7 +2,7 @@
 
 ## Project overview
 
-Spendly is a lightweight personal expense tracker built with Flask and SQLite.
+Spendly is a lightweight personal expense tracker built with Flask and SQLite, being moved to **FastAPI** (see "Flask → FastAPI migration" below).
 
 **Currency:** all amounts are in Indian Rupees (INR, ₹), never USD/$. Use the `₹` symbol in templates, seed data, and examples.
 
@@ -95,17 +95,34 @@ spendly/
 - Templates: Jinja2 with `url_for()` for every internal link — never hardcode URLs
 - Route functions: one responsibility only — fetch data, render template, done
 - DB queries: always use parameterized queries (`?` placeholders) — never f-strings in SQL
-- Error handling: use `abort()` for HTTP errors, not bare `return "error string"`
+- Error handling: use `abort()` (Flask) / `raise HTTPException(status_code=...)` (FastAPI) for HTTP errors, not bare `return "error string"`
 
 ---
 
 ## Tech constraints
 
-- **Flask only** — no FastAPI, no Django, no other web frameworks
+- **Flask → FastAPI only** — Flask until the migration is done, then FastAPI only; no Django, no other web frameworks
 - **SQLite only** — no PostgreSQL, no SQLAlchemy ORM, no external DB
 - **Vanilla JS only** — no React, no jQuery, no npm packages
-- **No new pip packages** — work within `requirements.txt` as-is unless explicitly told otherwise. Approved for the chatbot (Step 10): `langgraph`, `langchain-groq`, `langsmith`, `python-dotenv`. Hugging Face / embedding packages are approved only for Step 15, for local development only
+- **No new pip packages** — work within `requirements.txt` as-is unless explicitly told otherwise. Approved for the chatbot (Step 10): `langgraph`, `langchain-groq`, `langsmith`, `python-dotenv`. Hugging Face / embedding packages are approved only for Step 15, for local development only. Approved for the FastAPI migration: `fastapi`, `uvicorn`, `python-multipart` (form posts), `itsdangerous` (signed session cookie), `httpx` (`TestClient`); remove `flask` (and `gunicorn`, if present) only once nothing imports it
 - Python 3.10+ assumed — f-strings and `match` statements are fine
+
+---
+
+## Flask → FastAPI migration (in progress)
+
+Until a phase is done, the rest of this file describes the current Flask app. Update each section as its phase lands.
+
+- **Work on branch `feature/flask-to-fastapi`, in the phases of `.claude/specs/17-flask-to-fastapi.md`** (baseline + `pre-fastapi` tag → test-client adapter on Flask → install packages → port `app.py` → remove Flask / switch start commands to `uvicorn app:app` → docs); full `pytest` green and one commit per phase; the spec lists the only test edits allowed
+- **Behaviour must not change:** same URLs, methods, status codes, JSON shapes, redirects, inline errors and limits as in the routes table. The tests are the contract — change how they create the client, not what they assert
+- **Unchanged layers:** `database/db.py`, `validation.py` and `chatbot/` must not import FastAPI or Flask
+- **Still one file of routes:** all routes stay in `app.py` — no `APIRouter` modules (same rule as no blueprints)
+- **Templates:** `Jinja2Templates`, every page still extends `base.html`; `url_for()` stays for every internal link (static files: `url_for('static', path=...)`)
+- **Sessions / auth:** Starlette `SessionMiddleware` signed with `SPENDLY_SECRET_KEY` (same production rule), `SameSite=Lax`; `session["user_id"]` / `session["user_name"]` keep their names
+- **CSRF:** keep `csrf_token()` in the session, the `<meta name="csrf-token">` tag and the `X-CSRF-Token` check on every chat POST (as a dependency in place of `require_chat_user()`)
+- **Things Flask gave for free** that must be rebuilt: the 16 KB request limit (`MAX_CONTENT_LENGTH`, as middleware), `flash()` if used, the `CHAT_ID` converter (ids outside 1 to 2⁶³−1 → 404 for URL parts, 400 for a body `thread_id`), 405 on wrong methods
+- **Sync DB code:** routes that call SQLite or Groq are plain `def` (FastAPI runs them in a thread pool), not `async def`
+- **Port 5001** stays: `uvicorn app:app --port 5001` locally
 
 ---
 
