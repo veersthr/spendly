@@ -5,6 +5,22 @@ Steps 1–16 built Spendly on Flask. This step swaps the **web framework only**,
 
 Out of scope: async database access, an `APIRouter` split, Pydantic request models that change error shapes, the OpenAPI docs UI (turned off), new features, any change to the chatbot, the schema or the templates' HTML.
 
+### Changes after planning and implementation
+- **Test count:** the suite is 1214 tests (886 `def test_` lines, plus parametrised cases). The gate was 1214 passed.
+- **The 16 KB limit is not a middleware.** Flask raises 413 only when the body is read, so a 17 KB logged-out or bad-CSRF POST stays a 302/401/403. `read_body` reads at most 16 KB, and `body.form()` / `body.json()` raise 413 only when called.
+- **Chat ids:** a `chat_id` convertor plus `SpendlyRoute`. Out of range with the right method → 404; with the wrong method → 405 (`GET /chat/threads/0/delete` is a 405 in Flask too).
+- **The edit/delete path parameter stays `id`,** because the templates call `url_for(..., id=...)`.
+- **Byte-identical responses:** Flask's `jsonify` bytes (sorted keys, ASCII escapes, trailing newline), Werkzeug's HTML for redirects and 404/405/413/500 (405 keeps `Allow` with OPTIONS), and first-value `.get()` for form and query.
+- **pytest-flask** was removed in Phase 1, not Phase 4, once the adapter replaced it.
+- **jinja2==3.1.6** is pinned in `requirements.txt`. It used to come with Flask; the fresh-venv gate caught it.
+- **Known differences:**
+  - `OPTIONS` requests answer 405 (Flask: 200). There is no CORS and nothing sends them.
+  - Flask's `Vary: Cookie` header is gone.
+  - Session cookies have a new format, so everyone is logged out once on deploy.
+- **The "no flask" grep** is narrowed to imports: `app.py` mentions Flask only in comments and in the `FlaskJSONResponse` name, and two existing test assertions contain the word "flask".
+- **Snapshot result:** 130 requests (every route, logged out and in, errors, limits, chat flows) are byte-identical between Flask and FastAPI.
+- **Pre-existing, not fixed:** `test_15::TestFallback::test_embedder_error_falls_back_to_like` fails in a venv without numpy (it does not skip), and `/expenses/<id over 2^63>/edit` is a 500 in both frameworks.
+
 ## Depends on
 - Steps 1–16 complete and merged. `main` at `9c299a1` is the baseline.
 - `CLAUDE.md` "Flask → FastAPI migration (in progress)" section and the approved packages in "Tech constraints"
