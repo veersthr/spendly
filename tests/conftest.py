@@ -111,7 +111,11 @@ class SpendlyClient:
                 response.request.path,
             )
 
-        headers = dict(headers or {})
+        # Header values go out as latin-1, as Flask's (WSGI) client sends them.
+        headers = {
+            k: v.encode("latin-1") if isinstance(v, str) else v
+            for k, v in (headers or {}).items()
+        }
         if content_type is not None:
             headers["Content-Type"] = content_type
         kwargs = {}
