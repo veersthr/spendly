@@ -1,12 +1,16 @@
+import base64
+import json
 import os
 import sys
+from contextlib import contextmanager
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import app as app_module  # noqa: E402
 import database.db as db  # noqa: E402
-from app import app as flask_app  # noqa: E402
+from app import app as spendly_app  # noqa: E402
 
 
 @pytest.fixture
@@ -14,8 +18,140 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "test.db"))
     db.init_db()
     db.seed_db()
-    flask_app.config["TESTING"] = True
-    return flask_app
+    return spendly_app
+
+
+@pytest.fixture
+def client(app):
+    return SpendlyClient(app)
+
+
+# ------------------------------------------------------------------ #
+# Test client                                                         #
+# ------------------------------------------------------------------ #
+# The tests were written against Flask's test client. SpendlyClient gives
+# them that same API (get/post, get_data, get_json, data, mimetype,
+# session_transaction, no redirect following by default) on top of
+# Starlette's TestClient, so the move to FastAPI changed only this file.
+
+
+class SpendlyResponse:
+    """The Flask-test-client response attributes the tests use."""
+
+    def __init__(self, status_code, headers, data, mimetype, path):
+        self.status_code = status_code
+        self.headers = headers
+        self.data = data
+        self.mimetype = mimetype
+        self.request = _RequestInfo(path)
+
+    def get_data(self, as_text=False):
+        return self.data.decode("utf-8") if as_text else self.data
+
+    def get_json(self):
+        if self.mimetype != "application/json" and not (self.mimetype or "").endswith(
+            "+json"
+        ):
+            return None
+        return json.loads(self.data)
+
+
+class _RequestInfo:
+    def __init__(self, path):
+        self.path = path
+
+
+class SpendlyClient:
+    """Flask-style test client for the Spendly FastAPI app."""
+
+    def __init__(self, app):
+        from starlette.testclient import TestClient
+
+        self.app = app
+        self._http = TestClient(app, follow_redirects=False)
+
+    def get(self, url, **kwargs):
+        return self.open(url, method="GET", **kwargs)
+
+    def post(self, url, **kwargs):
+        return self.open(url, method="POST", **kwargs)
+
+    def open(
+        self,
+        url,
+        method="GET",
+        data=None,
+        json=None,
+        headers=None,
+        content_type=None,
+        query_string=None,
+        follow_redirects=False,
+    ):
+        # Header values go out as latin-1, as Flask's (WSGI) client sends them.
+        headers = {
+            k: v.encode("latin-1") if isinstance(v, str) else v
+            for k, v in (headers or {}).items()
+        }
+        if content_type is not None:
+            headers["Content-Type"] = content_type
+        kwargs = {}
+        if isinstance(data, (str, bytes)):
+            kwargs["content"] = data
+        elif data is not None:
+            kwargs["data"] = data
+        if json is not None:
+            kwargs["json"] = json
+        response = self._http.request(
+            method,
+            url,
+            headers=headers,
+            params=query_string,
+            follow_redirects=follow_redirects,
+            **kwargs,
+        )
+        ctype = response.headers.get("content-type")
+        mimetype = ctype.split(";")[0].strip().lower() if ctype else None
+        return SpendlyResponse(
+            response.status_code,
+            response.headers,
+            response.content,
+            mimetype,
+            response.request.url.path,
+        )
+
+    @contextmanager
+    def session_transaction(self):
+        """Read and change the client's session, like Flask's helper.
+
+        Uses Starlette SessionMiddleware's cookie format (base64 JSON signed
+        with itsdangerous); test_17 checks it against a real login.
+        """
+        from itsdangerous import BadSignature, TimestampSigner
+
+        signer = TimestampSigner(str(app_module.SECRET_KEY))
+        jar = self._http.cookies.jar
+        domain = "testserver.local"
+        sess = {}
+        for cookie in list(jar):
+            if cookie.name == app_module.SESSION_COOKIE:
+                domain = cookie.domain
+                try:
+                    raw = signer.unsign(cookie.value.encode("utf-8"))
+                    sess = json.loads(base64.b64decode(raw))
+                except (BadSignature, ValueError):
+                    sess = {}
+        yield sess
+        for cookie in list(jar):
+            if cookie.name == app_module.SESSION_COOKIE:
+                jar.clear(cookie.domain, cookie.path, cookie.name)
+        if sess:
+            value = signer.sign(base64.b64encode(json.dumps(sess).encode("utf-8")))
+            self._http.cookies.set(
+                app_module.SESSION_COOKIE,
+                value.decode("utf-8"),
+                domain=domain,
+                path="/",
+            )
 
 
 @pytest.fixture

@@ -851,7 +851,7 @@ class TestConfigFiles:
 
     def test_requirements_keeps_existing_packages(self):
         text = read_file("requirements.txt").lower()
-        for name in ("flask", "werkzeug", "pytest", "gunicorn"):
+        for name in ("fastapi", "werkzeug", "pytest", "uvicorn"):
             assert name in text
 
     def test_requirements_has_no_huggingface_packages(self):
@@ -911,7 +911,7 @@ class TestConfigFiles:
     def test_render_keeps_existing_settings(self):
         text = read_file("render.yaml")
         assert "SPENDLY_SECRET_KEY" in text
-        assert "gunicorn app:app" in text
+        assert "uvicorn app:app" in text
 
     def test_load_dotenv_called_before_database_import(self):
         source = read_file("app.py")

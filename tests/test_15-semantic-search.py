@@ -44,7 +44,9 @@ TODAY_ISO = TODAY.isoformat()
 
 @pytest.fixture
 def client(app):
-    return app.test_client()
+    from conftest import SpendlyClient
+
+    return SpendlyClient(app)
 
 
 @pytest.fixture
