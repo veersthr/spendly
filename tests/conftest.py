@@ -31,8 +31,8 @@ def client(app):
 # ------------------------------------------------------------------ #
 # The tests were written against Flask's test client. SpendlyClient gives
 # them that same API (get/post, get_data, get_json, data, mimetype,
-# session_transaction, no redirect following by default) on top of the
-# web framework's own client, so moving frameworks changes only this file.
+# session_transaction, no redirect following by default) on top of
+# Starlette's TestClient, so the move to FastAPI changed only this file.
 
 
 class SpendlyResponse:
@@ -62,18 +62,13 @@ class _RequestInfo:
 
 
 class SpendlyClient:
-    """Flask-style test client for the Spendly app (Flask or FastAPI)."""
+    """Flask-style test client for the Spendly FastAPI app."""
 
     def __init__(self, app):
-        self.app = app
-        if hasattr(app, "test_client"):  # Flask
-            self._flask = app.test_client()
-            self._http = None
-        else:  # FastAPI / Starlette
-            from starlette.testclient import TestClient
+        from starlette.testclient import TestClient
 
-            self._flask = None
-            self._http = TestClient(app, follow_redirects=False)
+        self.app = app
+        self._http = TestClient(app, follow_redirects=False)
 
     def get(self, url, **kwargs):
         return self.open(url, method="GET", **kwargs)
@@ -92,25 +87,6 @@ class SpendlyClient:
         query_string=None,
         follow_redirects=False,
     ):
-        if self._flask is not None:
-            response = self._flask.open(
-                url,
-                method=method,
-                data=data,
-                json=json,
-                headers=headers,
-                content_type=content_type,
-                query_string=query_string,
-                follow_redirects=follow_redirects,
-            )
-            return SpendlyResponse(
-                response.status_code,
-                response.headers,
-                response.get_data(),
-                response.mimetype,
-                response.request.path,
-            )
-
         # Header values go out as latin-1, as Flask's (WSGI) client sends them.
         headers = {
             k: v.encode("latin-1") if isinstance(v, str) else v
@@ -145,12 +121,11 @@ class SpendlyClient:
 
     @contextmanager
     def session_transaction(self):
-        """Read and change the client's session, like Flask's helper."""
-        if self._flask is not None:
-            with self._flask.session_transaction() as sess:
-                yield sess
-            return
+        """Read and change the client's session, like Flask's helper.
 
+        Uses Starlette SessionMiddleware's cookie format (base64 JSON signed
+        with itsdangerous); test_17 checks it against a real login.
+        """
         from itsdangerous import BadSignature, TimestampSigner
 
         signer = TimestampSigner(str(app_module.SECRET_KEY))

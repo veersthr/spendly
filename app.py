@@ -3,10 +3,12 @@ import logging
 import os
 import secrets
 import sqlite3
+from functools import cache
 from datetime import date, datetime, timezone
 from urllib.parse import parse_qsl, urlencode
 
 from dotenv import load_dotenv
+from itsdangerous import TimestampSigner
 from fastapi import Depends, FastAPI, Request
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
@@ -127,6 +129,8 @@ if not logger.handlers:
     )
     logger.addHandler(_handler)
 
+# Importing app.py creates (or migrates) and seeds the database, as the Flask
+# app did; `uvicorn --reload` imports it twice, which is harmless.
 init_db()
 seed_db()
 
@@ -143,23 +147,28 @@ seed_db()
 MAX_DB_ID = 2**63 - 1
 
 
-class ChatIdConvertor(Convertor):
-    """Chat ids in URLs: 1..MAX_DB_ID; anything else is not a match (404)."""
+class IdOutOfRange(ValueError):
+    """A URL id outside 1..MAX_DB_ID."""
+
+
+class DbIdConvertor(Convertor):
+    """Row ids in URLs (expenses, chat threads, chat actions): 1..MAX_DB_ID;
+    anything else is not a match (404)."""
 
     regex = "[0-9]+"
 
     def convert(self, value):
         number = int(value)
         if not 1 <= number <= MAX_DB_ID:
-            raise ValueError("chat id out of range")
+            raise IdOutOfRange(value)
         return number
 
     def to_string(self, value):
         return str(int(value))
 
 
-register_url_convertor("chat_id", ChatIdConvertor())
-CHAT_ID = "chat_id"
+register_url_convertor("db_id", DbIdConvertor())
+DB_ID = "db_id"
 
 
 class SpendlyRoute(APIRoute):
@@ -169,21 +178,43 @@ class SpendlyRoute(APIRoute):
     def matches(self, scope):
         try:
             return super().matches(scope)
-        except ValueError:
+        except IdOutOfRange:
             if self.methods and scope["method"] not in self.methods:
                 return Match.PARTIAL, {"endpoint": self.endpoint, "path_params": {}}
             return Match.NONE, {}
 
 
+# A signed session older than this is refused (Flask's 31-day
+# PERMANENT_SESSION_LIFETIME), even though the cookie itself lasts only for
+# the browser session. Without it a copied cookie would be valid forever.
+SESSION_LIFETIME = 31 * 24 * 60 * 60
+
+
+class _LifetimeSigner(TimestampSigner):
+    def unsign(self, value, max_age=None, return_timestamp=False):
+        return super().unsign(
+            value, max_age=SESSION_LIFETIME, return_timestamp=return_timestamp
+        )
+
+
+class SpendlySessionMiddleware(SessionMiddleware):
+    """Starlette's session cookie, with signatures that expire after
+    SESSION_LIFETIME (an expired one reads as an empty session)."""
+
+    def __init__(self, app, secret_key, **kwargs):
+        super().__init__(app, secret_key, **kwargs)
+        self.signer = _LifetimeSigner(str(secret_key))
+
+
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
 app.router.route_class = SpendlyRoute
 app.add_middleware(
-    SessionMiddleware,
+    SpendlySessionMiddleware,
     secret_key=SECRET_KEY,
     session_cookie=SESSION_COOKIE,
-    max_age=None,  # a browser-session cookie, as with Flask
+    max_age=None,  # no Max-Age: the cookie ends with the browser session
     same_site="lax",
-    https_only=False,
+    https_only=is_production(),  # Secure on the HTTPS hosts
 )
 app.mount(
     "/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), name="static"
@@ -210,8 +241,9 @@ def abort_json(code, **body):
     raise JSONAbort(code, body)
 
 
-class FlaskJSONResponse(JSONResponse):
-    """JSON encoded exactly like Flask's jsonify()."""
+class SortedJSONResponse(JSONResponse):
+    """Compact JSON with sorted keys, ASCII escapes and a trailing newline:
+    byte for byte what Flask's jsonify() sent."""
 
     def render(self, content):
         return (
@@ -223,7 +255,7 @@ class FlaskJSONResponse(JSONResponse):
 
 
 def jsonify(**body):
-    return FlaskJSONResponse(body)
+    return SortedJSONResponse(body)
 
 
 def redirect(location):
@@ -244,7 +276,7 @@ def error_response(code, headers=None):
         headers["Allow"] = ", ".join(sorted(methods))
     if code in default_exceptions:
         body = default_exceptions[code]().get_body()
-    else:
+    else:  # not reached today: every code the app uses has a Werkzeug page
         body = f"{code}"
     return Response(body, status_code=code, headers=headers, media_type="text/html")
 
@@ -256,7 +288,7 @@ def http_error(request, exc):
 
 @app.exception_handler(JSONAbort)
 def json_error(request, exc):
-    return FlaskJSONResponse(exc.body, status_code=exc.code)
+    return SortedJSONResponse(exc.body, status_code=exc.code)
 
 
 @app.exception_handler(Exception)
@@ -320,11 +352,13 @@ class RequestBody:
             abort(413)
         try:
             return json.loads(self.data)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            # RecursionError: very deeply nested JSON. Bad JSON either way.
             return None
 
 
-FORM_TYPES = ("application/x-www-form-urlencoded", "multipart/form-data")
+URLENCODED = "application/x-www-form-urlencoded"
+MULTIPART = "multipart/form-data"
 
 
 async def read_body(request: Request):
@@ -343,11 +377,11 @@ async def read_body(request: Request):
     data = b"".join(chunks)
 
     form = FormData()
-    if mimetype == FORM_TYPES[0]:
+    if mimetype == URLENCODED:
         form = FormData(
             parse_qsl(data.decode("utf-8", "replace"), keep_blank_values=True)
         )
-    elif mimetype == FORM_TYPES[1]:
+    elif mimetype == MULTIPART:
 
         async def replay():
             return {"type": "http.request", "body": data, "more_body": False}
@@ -362,7 +396,7 @@ def url_for(endpoint, **values):
     values = {k: v for k, v in values.items() if v is not None}
     if endpoint == "static":
         values["path"] = values.pop("filename")
-    path_names = _path_params(endpoint)
+    path_names = _route_params().get(endpoint, ())
     path = app.url_path_for(
         endpoint, **{k: values.pop(k) for k in path_names if k in values}
     )
@@ -370,11 +404,16 @@ def url_for(endpoint, **values):
     return f"{path}?{query}" if query else str(path)
 
 
-def _path_params(endpoint):
-    for route in app.routes:
-        if getattr(route, "name", None) == endpoint:
-            return set(route.param_convertors)
-    return set()
+@cache
+def _route_params():
+    """{endpoint name: its path parameter names}, built on first use (all
+    routes are registered at import). Route function names must be unique:
+    they are the endpoint names url_for() uses, as in Flask."""
+    return {
+        route.name: frozenset(route.param_convertors)
+        for route in app.routes
+        if getattr(route, "name", None)
+    }
 
 
 class TemplateRequest(Request):
@@ -737,7 +776,7 @@ def expense_to_form(row):
     }
 
 
-@app.api_route("/expenses/{id:int}/edit", methods=GET_POST)
+@app.api_route(f"/expenses/{{id:{DB_ID}}}/edit", methods=GET_POST)
 def edit_expense(id: int, request: Request, body: RequestBody = Depends(read_body)):
     user = current_user(request)
     if user is None:
@@ -789,7 +828,7 @@ def expense_to_summary(row):
     }
 
 
-@app.api_route("/expenses/{id:int}/delete", methods=GET_POST)
+@app.api_route(f"/expenses/{{id:{DB_ID}}}/delete", methods=GET_POST)
 def delete_expense(id: int, request: Request):
     user = current_user(request)
     if user is None:
@@ -1129,7 +1168,7 @@ def drop_new_thread(created, thread_id, user_id):
         db_delete_chat_thread(thread_id, user_id)
 
 
-@app.api_route(f"/chat/threads/{{thread_id:{CHAT_ID}}}/delete", methods=POST)
+@app.api_route(f"/chat/threads/{{thread_id:{DB_ID}}}/delete", methods=POST)
 def delete_chat_thread(thread_id: int, request: Request):
     user = require_chat_user(request)
     if db_delete_chat_thread(thread_id, user["id"]) == 0:
@@ -1137,7 +1176,7 @@ def delete_chat_thread(thread_id: int, request: Request):
     return jsonify(status="deleted", chat_url=url_for("chat"))
 
 
-@app.api_route(f"/chat/actions/{{action_id:{CHAT_ID}}}/confirm", methods=POST)
+@app.api_route(f"/chat/actions/{{action_id:{DB_ID}}}/confirm", methods=POST)
 def confirm_chat_action(action_id: int, request: Request):
     user = require_chat_user(request)
     try:
@@ -1160,7 +1199,7 @@ def confirm_chat_action(action_id: int, request: Request):
     )
 
 
-@app.api_route(f"/chat/actions/{{action_id:{CHAT_ID}}}/cancel", methods=POST)
+@app.api_route(f"/chat/actions/{{action_id:{DB_ID}}}/cancel", methods=POST)
 def cancel_chat_action(action_id: int, request: Request):
     user = require_chat_user(request)
     if cancel_pending_action(action_id, user["id"]):

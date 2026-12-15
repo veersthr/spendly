@@ -15,11 +15,15 @@ Out of scope: async database access, an `APIRouter` split, Pydantic request mode
 - **jinja2==3.1.6** is pinned in `requirements.txt`. It used to come with Flask; the fresh-venv gate caught it.
 - **Known differences:**
   - `OPTIONS` requests answer 405 (Flask: 200). There is no CORS and nothing sends them.
-  - Flask's `Vary: Cookie` header is gone.
   - Session cookies have a new format, so everyone is logged out once on deploy.
 - **The "no flask" grep** is narrowed to imports: `app.py` mentions Flask only in comments and in the `FlaskJSONResponse` name, and two existing test assertions contain the word "flask".
 - **Snapshot result:** 130 requests (every route, logged out and in, errors, limits, chat flows) are byte-identical between Flask and FastAPI.
-- **Pre-existing, not fixed:** `test_15::TestFallback::test_embedder_error_falls_back_to_like` fails in a venv without numpy (it does not skip), and `/expenses/<id over 2^63>/edit` is a 500 in both frameworks.
+- **After code review:**
+  - **Session age (fixed regression).** Flask refused signed sessions older than 31 days. Starlette with `max_age=None` accepted them forever. `SpendlySessionMiddleware` now refuses them after `SESSION_LIFETIME` (31 days), and the cookie still ends with the browser session.
+  - **Secure cookie.** The session cookie is now `Secure` in production (`https_only=is_production()`). This is a deliberate change from Flask.
+  - **Expense ids out of range.** `/expenses/{id}/edit` and `/delete` use the `db_id` convertor, so an id above 2⁶³−1 is a 404 instead of a 500. This is a deliberate change; it is the only snapshot difference.
+  - **Deep JSON.** `RecursionError` is treated as bad JSON. Under the 16 KB limit it cannot happen on CPython 3.12, so this is only a safeguard.
+- **Pre-existing, not fixed:** `test_15::TestFallback::test_embedder_error_falls_back_to_like` fails in a venv without numpy (it does not skip), (the old 500 for `/expenses/<id over 2^63>/edit` is fixed above).
 
 ## Depends on
 - Steps 1–16 complete and merged. `main` at `9c299a1` is the baseline.
